@@ -1,6 +1,7 @@
 import Image from "next/image";
-import { MouseEvent as ReactMouseEvent, RefObject, useState } from "react";
-import { ImageFrame, LayoutConfig } from "@/lib/print-on-top/types";
+import { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, RefObject, useEffect, useRef, useState } from "react";
+import { ImageFrame, LayoutConfig, TextField } from "@/lib/print-on-top/types";
+import { AlignMode, alignDeltas, Box, boxesIntersect, Guides, snapBox, unionBox } from "@/lib/print-on-top/snapping";
 import { fromPoints, roundForUnit } from "@/lib/print-on-top/units";
 import { resolveImageFrame } from "@/lib/print-on-top/image-frame";
 import { FieldBox } from "./FieldBox";
@@ -15,8 +16,8 @@ interface CanvasProps {
   /** Displayable URL for the layout's reference image; null if it couldn't be loaded. */
   imageSrc: string | null;
   zoom: number;
-  selectedFieldId: string | null;
-  onSelectField: (id: string | null) => void;
+  selectedFieldIds: string[];
+  onSelectFields: (ids: string[]) => void;
   isPlacingField: boolean;
   onPlaceField: (xPt: number, yPt: number) => void;
   onCancelPlacing: () => void;
@@ -30,8 +31,42 @@ interface CanvasProps {
   onImageLock: () => void;
   onImageDelete: () => void;
   onFieldDragStart: () => void;
-  onFieldDragMove: (id: string, xPt: number, yPt: number) => void;
+  /** New absolute positions (points) for the fields being dragged. */
+  onFieldsMove: (positions: Record<string, { x: number; y: number }>) => void;
   onFieldDragEnd: () => void;
+  /** How far each field must move to align with the selected group. */
+  onAlign: (deltas: Record<string, { dx: number; dy: number }>) => void;
+}
+
+/** How close (screen px) a dragged field must get to a guide before it snaps. */
+const SNAP_THRESHOLD_PX = 6;
+/** Pointer travel (px) before a press on empty page becomes a drag-select rather than a click. */
+const MARQUEE_MIN_PX = 4;
+/** Pointer travel (px) before a press on a field becomes a drag rather than a click. */
+const DRAG_MIN_PX = 3;
+
+const ALIGN_ACTIONS: { mode: AlignMode; icon: "alignLeft" | "alignCenter" | "alignRight" | "alignTop" | "alignMiddle" | "alignBottom"; label: string }[] = [
+  { mode: "left", icon: "alignLeft", label: "Align left" },
+  { mode: "center", icon: "alignCenter", label: "Align centers" },
+  { mode: "right", icon: "alignRight", label: "Align right" },
+  { mode: "top", icon: "alignTop", label: "Align top" },
+  { mode: "middle", icon: "alignMiddle", label: "Align middles" },
+  { mode: "bottom", icon: "alignBottom", label: "Align bottom" },
+];
+
+interface DragState {
+  startX: number;
+  startY: number;
+  moved: boolean;
+  fieldId: string;
+  /** The pressed field was already part of a multi-selection; a plain click then narrows to just it. */
+  narrowOnClick: boolean;
+  origins: Record<string, { x: number; y: number }>;
+  group: Box;
+  others: Box[];
+  zoom: number;
+  pageWidthPt: number;
+  pageHeightPt: number;
 }
 
 function isInsideFrame(frame: ImageFrame, xPt: number, yPt: number): boolean {
@@ -43,8 +78,8 @@ export function Canvas({
   layout,
   imageSrc,
   zoom,
-  selectedFieldId,
-  onSelectField,
+  selectedFieldIds,
+  onSelectFields,
   isPlacingField,
   onPlaceField,
   onCancelPlacing,
@@ -57,16 +92,29 @@ export function Canvas({
   onImageLock,
   onImageDelete,
   onFieldDragStart,
-  onFieldDragMove,
+  onFieldsMove,
   onFieldDragEnd,
+  onAlign,
 }: CanvasProps) {
-  const [isDragging, setIsDragging] = useState(false);
   const [hoveringImage, setHoveringImage] = useState(false);
+  const [guides, setGuides] = useState<Guides>({ xs: [], ys: [] });
+  /** Top-left of the group being dragged, in points; null when not dragging. */
+  const [dragReadout, setDragReadout] = useState<{ x: number; y: number } | null>(null);
+  /** Drag-select rectangle in page pixels. */
+  const [marquee, setMarquee] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const pageRef = useRef<HTMLDivElement>(null);
+  const cleanupGesture = useRef<(() => void) | null>(null);
+  /** Set when a drag-select just ended, so the click the browser fires afterwards doesn't clear the selection. */
+  const suppressNextClick = useRef(false);
+
+  // Drop any in-flight drag listeners if the canvas goes away mid-gesture.
+  useEffect(() => () => cleanupGesture.current?.(), []);
   const { widthPt, heightPt, displayUnit } = layout.page;
   const pageWidthPx = widthPt * zoom;
   const pageHeightPx = heightPt * zoom;
 
-  const selectedField = layout.fields.find((f) => f.id === selectedFieldId) ?? null;
+  const soleSelectedField =
+    selectedFieldIds.length === 1 ? (layout.fields.find((f) => f.id === selectedFieldIds[0]) ?? null) : null;
   const imageLocked = layout.background?.locked === true;
   const imageFrame = layout.background ? resolveImageFrame(widthPt, heightPt, layout.background) : null;
   const frameStyle = imageFrame
@@ -78,7 +126,179 @@ export function Canvas({
       }
     : undefined;
 
+  /** Every on-page field's box in points, measured from the DOM since text width isn't stored. */
+  function measureFieldBoxes(): Record<string, Box> {
+    const page = pageRef.current;
+    const boxes: Record<string, Box> = {};
+    if (!page) return boxes;
+    const pageRect = page.getBoundingClientRect();
+    page.querySelectorAll<HTMLElement>("[data-field-id]").forEach((el) => {
+      const r = el.getBoundingClientRect();
+      boxes[el.dataset.fieldId as string] = {
+        x: (r.left - pageRect.left) / zoom,
+        y: (r.top - pageRect.top) / zoom,
+        width: r.width / zoom,
+        height: r.height / zoom,
+      };
+    });
+    return boxes;
+  }
+
+  /** Runs `onMove`/`onUp` for the rest of a pointer gesture, even if the pointer leaves the page. */
+  function trackGesture(onMove: (e: PointerEvent) => void, onUp: () => void) {
+    cleanupGesture.current?.();
+    const stop = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
+      cleanupGesture.current = null;
+    };
+    function handleUp() {
+      stop();
+      onUp();
+    }
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
+    cleanupGesture.current = stop;
+  }
+
+  function handleFieldPointerDown(e: ReactPointerEvent<HTMLDivElement>, field: TextField) {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+
+    // Shift-click adds/removes a field from the selection without moving anything.
+    if (e.shiftKey) {
+      onSelectFields(
+        selectedFieldIds.includes(field.id)
+          ? selectedFieldIds.filter((id) => id !== field.id)
+          : [...selectedFieldIds, field.id]
+      );
+      return;
+    }
+
+    const alreadySelected = selectedFieldIds.includes(field.id);
+    const dragIds = alreadySelected ? selectedFieldIds : [field.id];
+    if (!alreadySelected) onSelectFields(dragIds);
+
+    const boxes = measureFieldBoxes();
+    const dragBoxes = dragIds.flatMap((id) => (boxes[id] ? [boxes[id]] : []));
+    if (dragBoxes.length === 0) return;
+    const drag: DragState = {
+      startX: e.clientX,
+      startY: e.clientY,
+      moved: false,
+      fieldId: field.id,
+      narrowOnClick: alreadySelected && dragIds.length > 1,
+      origins: Object.fromEntries(
+        layout.fields.filter((f) => dragIds.includes(f.id)).map((f) => [f.id, { x: f.x, y: f.y }])
+      ),
+      group: unionBox(dragBoxes),
+      others: Object.entries(boxes)
+        .filter(([id]) => !dragIds.includes(id))
+        .map(([, box]) => box),
+      zoom,
+      pageWidthPt: widthPt,
+      pageHeightPt: heightPt,
+    };
+    onFieldDragStart();
+
+    trackGesture(
+      (ev) => {
+        const dxPx = ev.clientX - drag.startX;
+        const dyPx = ev.clientY - drag.startY;
+        if (!drag.moved && Math.hypot(dxPx, dyPx) < DRAG_MIN_PX) return;
+        drag.moved = true;
+
+        let dx = dxPx / drag.zoom;
+        let dy = dyPx / drag.zoom;
+        // Hold Alt/Option to move freely without snapping.
+        if (ev.altKey) {
+          setGuides({ xs: [], ys: [] });
+        } else {
+          const snap = snapBox(
+            { ...drag.group, x: drag.group.x + dx, y: drag.group.y + dy },
+            drag.others,
+            { width: drag.pageWidthPt, height: drag.pageHeightPt },
+            SNAP_THRESHOLD_PX / drag.zoom
+          );
+          dx += snap.dx;
+          dy += snap.dy;
+          setGuides(snap.guides);
+        }
+
+        // Keep every dragged field on the page.
+        const maxX = Math.max(0, drag.pageWidthPt - 4);
+        const maxY = Math.max(0, drag.pageHeightPt - 4);
+        const origins = Object.values(drag.origins);
+        dx = Math.max(Math.max(...origins.map((o) => -o.x)), Math.min(Math.min(...origins.map((o) => maxX - o.x)), dx));
+        dy = Math.max(Math.max(...origins.map((o) => -o.y)), Math.min(Math.min(...origins.map((o) => maxY - o.y)), dy));
+
+        setDragReadout({ x: drag.group.x + dx, y: drag.group.y + dy });
+        onFieldsMove(
+          Object.fromEntries(Object.entries(drag.origins).map(([id, o]) => [id, { x: o.x + dx, y: o.y + dy }]))
+        );
+      },
+      () => {
+        setGuides({ xs: [], ys: [] });
+        setDragReadout(null);
+        if (!drag.moved && drag.narrowOnClick) onSelectFields([drag.fieldId]);
+        onFieldDragEnd();
+      }
+    );
+  }
+
+  function handlePagePointerDown(e: ReactPointerEvent<HTMLDivElement>) {
+    // Fields stop propagation, so this is a press on empty page (or on the reference image).
+    if (e.button !== 0 || isEditingImage || isPlacingField) return;
+    const pageRect = e.currentTarget.getBoundingClientRect();
+    const startX = e.clientX - pageRect.left;
+    const startY = e.clientY - pageRect.top;
+    const base = e.shiftKey ? selectedFieldIds : [];
+    const boxes = measureFieldBoxes();
+    const maxX = pageRect.width;
+    const maxY = pageRect.height;
+    let moved = false;
+
+    trackGesture(
+      (ev) => {
+        const curX = Math.min(Math.max(ev.clientX - pageRect.left, 0), maxX);
+        const curY = Math.min(Math.max(ev.clientY - pageRect.top, 0), maxY);
+        if (!moved && Math.hypot(curX - startX, curY - startY) < MARQUEE_MIN_PX) return;
+        moved = true;
+        const rect = {
+          left: Math.min(startX, curX),
+          top: Math.min(startY, curY),
+          width: Math.abs(curX - startX),
+          height: Math.abs(curY - startY),
+        };
+        setMarquee(rect);
+        const area: Box = { x: rect.left / zoom, y: rect.top / zoom, width: rect.width / zoom, height: rect.height / zoom };
+        const hits = Object.entries(boxes)
+          .filter(([, box]) => boxesIntersect(area, box))
+          .map(([id]) => id);
+        onSelectFields([...new Set([...base, ...hits])]);
+      },
+      () => {
+        setMarquee(null);
+        if (!moved) return;
+        suppressNextClick.current = true;
+        setTimeout(() => {
+          suppressNextClick.current = false;
+        }, 0);
+      }
+    );
+  }
+
+  function handleAlign(mode: AlignMode) {
+    const boxes = measureFieldBoxes();
+    const selected = Object.fromEntries(selectedFieldIds.flatMap((id) => (boxes[id] ? [[id, boxes[id]]] : [])));
+    if (Object.keys(selected).length < 2) return;
+    onAlign(alignDeltas(selected, mode));
+  }
+
   function handlePageClick(e: ReactMouseEvent<HTMLDivElement>) {
+    if (suppressNextClick.current) return;
     // Clicks on the image itself are swallowed by the transformer, so this is a click outside it.
     if (isEditingImage) {
       onImageEditDone();
@@ -91,7 +311,7 @@ export function Canvas({
       onPlaceField(xPt, yPt);
       return;
     }
-    onSelectField(null);
+    if (!e.shiftKey) onSelectFields([]);
     // Like Canva: clicking the image selects it and shows its resize handles.
     if (imageFrame && !imageLocked && isInsideFrame(imageFrame, xPt, yPt)) onStartImageEdit();
   }
@@ -120,23 +340,25 @@ export function Canvas({
               lengthPt={widthPt}
               scale={zoom}
               unit={displayUnit}
-              markerPt={selectedField?.x}
+              markerPt={soleSelectedField?.x}
             />
             <Ruler
               orientation="vertical"
               lengthPt={heightPt}
               scale={zoom}
               unit={displayUnit}
-              markerPt={selectedField?.y}
+              markerPt={soleSelectedField?.y}
             />
             <div
+              ref={pageRef}
+              onPointerDown={handlePagePointerDown}
               onClick={handlePageClick}
               onMouseMove={(e) => {
                 const over = !isPlacingField && !isEditingImage && isOverImage(e);
                 if (over !== hoveringImage) setHoveringImage(over);
               }}
               onMouseLeave={() => setHoveringImage(false)}
-              className="relative bg-white shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_28px_-6px_rgba(0,0,0,0.12)] ring-1 ring-zinc-900/5"
+              className="relative bg-white select-none shadow-[0_1px_2px_rgba(0,0,0,0.04),0_8px_28px_-6px_rgba(0,0,0,0.12)] ring-1 ring-zinc-900/5"
               style={{
                 width: pageWidthPx,
                 height: pageHeightPx,
@@ -198,19 +420,8 @@ export function Canvas({
                     key={field.id}
                     field={field}
                     scale={zoom}
-                    pageWidthPt={widthPt}
-                    pageHeightPt={heightPt}
-                    selected={field.id === selectedFieldId}
-                    onSelect={() => onSelectField(field.id)}
-                    onDragStart={() => {
-                      setIsDragging(true);
-                      onFieldDragStart();
-                    }}
-                    onDragMove={(x, y) => onFieldDragMove(field.id, x, y)}
-                    onDragEnd={() => {
-                      setIsDragging(false);
-                      onFieldDragEnd();
-                    }}
+                    selected={selectedFieldIds.includes(field.id)}
+                    onPointerDown={(e) => handleFieldPointerDown(e, field)}
                   />
                 ))}
               </div>
@@ -224,15 +435,37 @@ export function Canvas({
                 />
               ) : null}
 
-              {isDragging && selectedField ? (
+              {guides.xs.map((x) => (
+                <div
+                  key={`gx${x}`}
+                  className="pointer-events-none absolute top-0 z-10 h-full w-px bg-pink-500"
+                  style={{ left: x * zoom }}
+                />
+              ))}
+              {guides.ys.map((y) => (
+                <div
+                  key={`gy${y}`}
+                  className="pointer-events-none absolute left-0 z-10 h-px w-full bg-pink-500"
+                  style={{ top: y * zoom }}
+                />
+              ))}
+
+              {marquee ? (
+                <div
+                  className="pointer-events-none absolute z-10 border border-blue-500 bg-blue-500/10"
+                  style={marquee}
+                />
+              ) : null}
+
+              {dragReadout ? (
                 <div
                   className="pointer-events-none absolute z-10 rounded-md bg-zinc-900 px-1.5 py-0.5 font-mono text-[10px] whitespace-nowrap text-white tabular-nums shadow-md"
                   style={{
-                    left: selectedField.x * zoom,
-                    top: Math.max(0, selectedField.y * zoom - 22),
+                    left: dragReadout.x * zoom,
+                    top: Math.max(0, dragReadout.y * zoom - 22),
                   }}
                 >
-                  {formatCoord(selectedField.x)}, {formatCoord(selectedField.y)} {displayUnit}
+                  {formatCoord(dragReadout.x)}, {formatCoord(dragReadout.y)} {displayUnit}
                 </div>
               ) : null}
             </div>
@@ -268,6 +501,20 @@ export function Canvas({
           <Button size="sm" variant="primary" onClick={onImageEditDone}>
             Done
           </Button>
+        </div>
+      ) : null}
+
+      {selectedFieldIds.length > 1 && !isEditingImage && !isPlacingField ? (
+        <div className="animate-pop-in absolute top-4 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-lg border border-zinc-200 bg-white py-1 pr-1 pl-3 text-[13px] whitespace-nowrap text-zinc-700 shadow-lg shadow-zinc-900/10">
+          <span className="mr-2">{selectedFieldIds.length} selected</span>
+          {ALIGN_ACTIONS.map(({ mode, icon, label }, i) => (
+            <span key={mode} className="flex items-center gap-0.5">
+              {i === 3 ? <span className="mx-1 h-4 w-px bg-zinc-200" /> : null}
+              <Button size="icon" variant="ghost" className="h-7 w-7" tooltip={label} onClick={() => handleAlign(mode)}>
+                <Icon name={icon} size={15} />
+              </Button>
+            </span>
+          ))}
         </div>
       ) : null}
 

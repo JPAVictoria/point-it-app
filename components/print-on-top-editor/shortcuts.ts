@@ -18,6 +18,9 @@ export const SHORTCUTS: { group: string; items: { label: string; keys: ShortcutK
     group: "Fields",
     items: [
       { label: "Add text", keys: [["T"]] },
+      { label: "Select several fields", keys: [["Drag on page"], ["shift", "Click"]] },
+      { label: "Select all fields", keys: [["mod", "A"]] },
+      { label: "Move without snapping", keys: [["alt", "Drag"]] },
       { label: "Duplicate field", keys: [["mod", "D"]] },
       { label: "Copy field", keys: [["mod", "C"]] },
       { label: "Paste field", keys: [["mod", "V"]] },

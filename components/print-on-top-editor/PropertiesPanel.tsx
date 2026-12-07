@@ -18,8 +18,11 @@ import { TextField } from "./ui/TextField";
 interface PropertiesPanelProps {
   fields: TextFieldModel[];
   selectedField: TextFieldModel | null;
+  /** Every selected field's id; more than one when several are selected on the canvas. */
+  selectedIds: string[];
   unit: LengthUnit;
-  onSelectField: (id: string) => void;
+  /** `additive` is true when Shift was held, to add to or remove from the selection. */
+  onSelectField: (id: string, additive: boolean) => void;
   onChange: (patch: Partial<TextFieldModel>) => void;
   onDelete: () => void;
 }
@@ -191,6 +194,7 @@ function FieldForm({
 export function PropertiesPanel({
   fields,
   selectedField,
+  selectedIds,
   unit,
   onSelectField,
   onChange,
@@ -213,12 +217,12 @@ export function PropertiesPanel({
       ) : (
         <ul className="flex max-h-56 flex-col gap-px overflow-y-auto px-2 pb-2">
           {fields.map((f) => {
-            const active = f.id === selectedField?.id;
+            const active = selectedIds.includes(f.id);
             return (
               <li key={f.id}>
                 <button
                   type="button"
-                  onClick={() => onSelectField(f.id)}
+                  onClick={(e) => onSelectField(f.id, e.shiftKey)}
                   className={`flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left transition-colors ${
                     active ? "bg-zinc-100" : "hover:bg-zinc-50"
                   } ${f.enabled ? "" : "opacity-50"}`}
@@ -248,7 +252,11 @@ export function PropertiesPanel({
       ) : (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 px-8 text-center">
           <Icon name="cursor" size={18} className="text-zinc-300" />
-          <p className="text-xs leading-relaxed text-zinc-400">Select a field to edit its properties.</p>
+          <p className="text-xs leading-relaxed text-zinc-400">
+            {selectedIds.length > 1
+              ? `${selectedIds.length} fields selected. Drag to move them together, use the align bar above the page, or press Delete to remove them.`
+              : "Select a field to edit its properties."}
+          </p>
         </div>
       )}
     </aside>

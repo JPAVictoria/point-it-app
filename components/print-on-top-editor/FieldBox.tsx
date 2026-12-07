@@ -1,16 +1,12 @@
-import { PointerEvent as ReactPointerEvent, useRef } from "react";
+import { PointerEvent as ReactPointerEvent } from "react";
 import { TextField } from "@/lib/print-on-top/types";
 
 interface FieldBoxProps {
   field: TextField;
   scale: number;
-  pageWidthPt: number;
-  pageHeightPt: number;
   selected: boolean;
-  onSelect: () => void;
-  onDragStart: () => void;
-  onDragMove: (x: number, y: number) => void;
-  onDragEnd: () => void;
+  /** Selection and drag are handled by the canvas so a whole group can move together. */
+  onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => void;
 }
 
 const FONT_CSS_FAMILY: Record<string, string> = {
@@ -33,63 +29,15 @@ export function cssFontStyle(fontFamily: string): string {
   return fontFamily.includes("Oblique") || fontFamily.includes("Italic") ? "italic" : "normal";
 }
 
-export function FieldBox({
-  field,
-  scale,
-  pageWidthPt,
-  pageHeightPt,
-  selected,
-  onSelect,
-  onDragStart,
-  onDragMove,
-  onDragEnd,
-}: FieldBoxProps) {
-  const dragOrigin = useRef<{ pointerX: number; pointerY: number; fieldX: number; fieldY: number } | null>(
-    null
-  );
-
-  function handlePointerDown(e: ReactPointerEvent<HTMLDivElement>) {
-    e.stopPropagation();
-    onSelect();
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
-    dragOrigin.current = {
-      pointerX: e.clientX,
-      pointerY: e.clientY,
-      fieldX: field.x,
-      fieldY: field.y,
-    };
-    onDragStart();
-  }
-
-  function handlePointerMove(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!dragOrigin.current) return;
-    const dxPt = (e.clientX - dragOrigin.current.pointerX) / scale;
-    const dyPt = (e.clientY - dragOrigin.current.pointerY) / scale;
-
-    const maxX = Math.max(0, pageWidthPt - 4);
-    const maxY = Math.max(0, pageHeightPt - 4);
-    const nextX = Math.min(Math.max(dragOrigin.current.fieldX + dxPt, 0), maxX);
-    const nextY = Math.min(Math.max(dragOrigin.current.fieldY + dyPt, 0), maxY);
-
-    onDragMove(nextX, nextY);
-  }
-
-  function handlePointerUp(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!dragOrigin.current) return;
-    (e.target as HTMLElement).releasePointerCapture(e.pointerId);
-    dragOrigin.current = null;
-    onDragEnd();
-  }
-
+export function FieldBox({ field, scale, selected, onPointerDown }: FieldBoxProps) {
   if (!field.enabled) return null;
 
   return (
     <div
       role="button"
       tabIndex={0}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
+      data-field-id={field.id}
+      onPointerDown={onPointerDown}
       onClick={(e) => e.stopPropagation()}
       style={{
         position: "absolute",

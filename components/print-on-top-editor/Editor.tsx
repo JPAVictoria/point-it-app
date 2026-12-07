@@ -42,7 +42,7 @@ const NUDGE_KEYS: Record<string, [number, number]> = {
  * same tab; `pastes` counts pastes since the copy so each one lands offset
  * from the last instead of stacking.
  */
-let fieldClipboard: { field: TextFieldModel; pastes: number } | null = null;
+let fieldClipboard: { fields: TextFieldModel[]; pastes: number } | null = null;
 
 /** Canvas padding (p-10 on each side) plus the ruler, subtracted before fitting the page. */
 const CANVAS_CHROME_PX = 80 + RULER_THICKNESS;
@@ -77,7 +77,7 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
   );
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
 
-  const [selectedFieldId, setSelectedFieldId] = useState<string | null>(null);
+  const [selectedFieldIdsState, setSelectedFieldIds] = useState<string[]>([]);
   const [isPlacingField, setIsPlacingField] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [pageSizeOpen, setPageSizeOpen] = useState(false);
@@ -92,7 +92,11 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
 
   const canvasContainerRef = useRef<HTMLDivElement>(null);
 
-  const selectedField = layout.fields.find((f) => f.id === selectedFieldId) ?? null;
+  // Ids can go stale after undo or delete, so only keep ones that still exist.
+  const selectedFieldIds = selectedFieldIdsState.filter((id) => layout.fields.some((f) => f.id === id));
+  const selectedFields = layout.fields.filter((f) => selectedFieldIds.includes(f.id));
+  /** The properties panel edits one field at a time. */
+  const selectedField = selectedFields.length === 1 ? selectedFields[0] : null;
   const { widthPt, heightPt, displayUnit } = layout.page;
   const imageSrc = layout.background ? imageSrcs[layout.background.storagePath] ?? null : null;
   const pageLabel = findPreset(widthPt, heightPt)?.name ?? formatDimensions(widthPt, heightPt, displayUnit);
@@ -113,7 +117,7 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
 
   function handleStartImageEdit() {
     if (!layout.background || layout.background.locked || isEditingImage) return;
-    setSelectedFieldId(null);
+    setSelectedFieldIds([]);
     setIsPlacingField(false);
     history.beginGesture();
     setImageEditSnapshot(layout);
@@ -212,10 +216,11 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
         else if (key === "y") history.redo();
         else if (key === "s") autosave.saveNow();
         else if (key === "p") handlePrintPreview();
+        else if (key === "a") setSelectedFieldIds(layout.fields.filter((f) => f.enabled).map((f) => f.id));
         else if (key === "d") handleDuplicateSelected();
         else if (key === "c") {
-          if (!selectedField) return;
-          fieldClipboard = { field: selectedField, pastes: 0 };
+          if (selectedFields.length === 0) return;
+          fieldClipboard = { fields: selectedFields, pastes: 0 };
         } else if (key === "v") {
           if (!fieldClipboard) return;
           handlePasteField(fieldClipboard);
@@ -229,17 +234,14 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
       }
       if (e.altKey) return;
 
-      if (e.key === "Escape") setSelectedFieldId(null);
+      if (e.key === "Escape") setSelectedFieldIds([]);
       else if (e.key === "?") setShortcutsOpen(true);
       else if (key === "t") setIsPlacingField(true);
-      else if ((e.key === "Delete" || e.key === "Backspace") && selectedFieldId) setConfirm("delete-field");
-      else if (NUDGE_KEYS[e.key] && selectedField) {
+      else if ((e.key === "Delete" || e.key === "Backspace") && selectedFields.length > 0) setConfirm("delete-field");
+      else if (NUDGE_KEYS[e.key] && selectedFields.length > 0) {
         const [dx, dy] = NUDGE_KEYS[e.key];
         const step = e.shiftKey ? 10 : 1;
-        handleFieldPropertyChange({
-          x: Math.max(0, selectedField.x + dx * step),
-          y: Math.max(0, selectedField.y + dy * step),
-        });
+        handleMoveSelectedBy(dx * step, dy * step);
       } else return;
       e.preventDefault();
     }
@@ -247,18 +249,20 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
     return () => document.removeEventListener("keydown", handleKeyDown);
   });
 
+  function addCopies(sources: TextFieldModel[], offsetPt: number) {
+    const copies = sources.map((f) => duplicateTextField(f, offsetPt));
+    history.commit((current) => ({ ...current, fields: [...current.fields, ...copies] }));
+    setSelectedFieldIds(copies.map((c) => c.id));
+  }
+
   function handleDuplicateSelected() {
-    if (!selectedField) return;
-    const copy = duplicateTextField(selectedField);
-    history.commit((current) => ({ ...current, fields: [...current.fields, copy] }));
-    setSelectedFieldId(copy.id);
+    if (selectedFields.length === 0) return;
+    addCopies(selectedFields, 10);
   }
 
   function handlePasteField(clipboard: NonNullable<typeof fieldClipboard>) {
     clipboard.pastes += 1;
-    const copy = duplicateTextField(clipboard.field, clipboard.pastes * 10);
-    history.commit((current) => ({ ...current, fields: [...current.fields, copy] }));
-    setSelectedFieldId(copy.id);
+    addCopies(clipboard.fields, clipboard.pastes * 10);
   }
 
   /**
@@ -330,32 +334,56 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
   function handlePlaceField(xPt: number, yPt: number) {
     const field = createTextField(xPt, yPt);
     history.commit((current) => ({ ...current, fields: [...current.fields, field] }));
-    setSelectedFieldId(field.id);
+    setSelectedFieldIds([field.id]);
     setIsPlacingField(false);
   }
 
   function handleDeleteSelected() {
-    if (!selectedFieldId) return;
+    if (selectedFieldIds.length === 0) return;
     history.commit((current) => ({
       ...current,
-      fields: current.fields.filter((f) => f.id !== selectedFieldId),
+      fields: current.fields.filter((f) => !selectedFieldIds.includes(f.id)),
     }));
-    setSelectedFieldId(null);
+    setSelectedFieldIds([]);
   }
 
   function handleFieldPropertyChange(patch: Partial<TextFieldModel>) {
-    if (!selectedFieldId) return;
+    if (!selectedField) return;
     history.commit((current) => ({
       ...current,
-      fields: current.fields.map((f) => (f.id === selectedFieldId ? { ...f, ...patch } : f)),
+      fields: current.fields.map((f) => (f.id === selectedField.id ? { ...f, ...patch } : f)),
     }));
   }
 
-  function handleFieldDragMove(id: string, x: number, y: number) {
+  /** Moves every selected field by the same amount, as one undo step. */
+  function handleMoveSelectedBy(dx: number, dy: number) {
+    history.commit((current) => ({
+      ...current,
+      fields: current.fields.map((f) =>
+        selectedFieldIds.includes(f.id) ? { ...f, x: Math.max(0, f.x + dx), y: Math.max(0, f.y + dy) } : f
+      ),
+    }));
+  }
+
+  /** Live (not yet in history) positions while dragging; the canvas wraps the drag in a gesture. */
+  function handleFieldsMove(positions: Record<string, { x: number; y: number }>) {
     history.setLive((current) => ({
       ...current,
-      fields: current.fields.map((f) => (f.id === id ? { ...f, x, y } : f)),
+      fields: current.fields.map((f) => (positions[f.id] ? { ...f, ...positions[f.id] } : f)),
     }));
+  }
+
+  function handleAlign(deltas: Record<string, { dx: number; dy: number }>) {
+    history.commit((current) => ({
+      ...current,
+      fields: current.fields.map((f) =>
+        deltas[f.id] ? { ...f, x: Math.max(0, f.x + deltas[f.id].dx), y: Math.max(0, f.y + deltas[f.id].dy) } : f
+      ),
+    }));
+  }
+
+  function handleSelectFromList(id: string, additive: boolean) {
+    setSelectedFieldIds((ids) => (additive ? (ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id]) : [id]));
   }
 
   function handleApplyPage(page: PageSize, fitMode: BackgroundImage["fitMode"] | null) {
@@ -459,8 +487,8 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
           layout={layout}
           imageSrc={imageSrc}
           zoom={zoom}
-          selectedFieldId={selectedFieldId}
-          onSelectField={setSelectedFieldId}
+          selectedFieldIds={selectedFieldIds}
+          onSelectFields={setSelectedFieldIds}
           isPlacingField={isPlacingField}
           onPlaceField={handlePlaceField}
           onCancelPlacing={() => setIsPlacingField(false)}
@@ -473,14 +501,16 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
           onImageLock={handleImageLockFromEdit}
           onImageDelete={handleDeleteImageFromEdit}
           onFieldDragStart={history.beginGesture}
-          onFieldDragMove={handleFieldDragMove}
+          onFieldsMove={handleFieldsMove}
           onFieldDragEnd={history.endGesture}
+          onAlign={handleAlign}
         />
         <PropertiesPanel
           fields={layout.fields}
           selectedField={selectedField}
+          selectedIds={selectedFieldIds}
           unit={displayUnit}
-          onSelectField={setSelectedFieldId}
+          onSelectField={handleSelectFromList}
           onChange={handleFieldPropertyChange}
           onDelete={() => setConfirm("delete-field")}
         />
@@ -513,13 +543,15 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
 
       <ConfirmDialog
         open={confirm === "delete-field"}
-        title="Delete field?"
+        title={selectedFields.length > 1 ? `Delete ${selectedFields.length} fields?` : "Delete field?"}
         message={
           selectedField ? (
             <>
               <span className="font-medium text-zinc-900">{selectedField.sampleValue || selectedField.label}</span>{" "}
               will be removed from the layout. You can undo this.
             </>
+          ) : selectedFields.length > 1 ? (
+            <>The selected fields will be removed from the layout. You can undo this.</>
           ) : null
         }
         confirmLabel="Delete"
