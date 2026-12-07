@@ -42,7 +42,7 @@ function PageSizeForm({ onClose, page, background, onApply }: Omit<PageSizeDialo
   const orientation = widthPt > heightPt ? "landscape" : "portrait";
   const preset = findPreset(widthPt, heightPt);
   // A manually adjusted image isn't governed by fit mode, so there's nothing to choose.
-  const mismatch = !background?.frame && aspectMismatch(widthPt, heightPt, background);
+  const mismatch = !background?.frame && !background?.locked && aspectMismatch(widthPt, heightPt, background);
   const step = unit === "pt" ? 1 : 0.01;
 
   const presetOptions = [

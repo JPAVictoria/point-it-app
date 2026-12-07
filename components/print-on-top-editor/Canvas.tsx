@@ -26,6 +26,8 @@ interface CanvasProps {
   onImageFit: (mode: "contain" | "stretch") => void;
   onImageEditCancel: () => void;
   onImageEditDone: () => void;
+  /** Saves the adjustment and locks the image in one step. */
+  onImageLock: () => void;
   onImageDelete: () => void;
   onFieldDragStart: () => void;
   onFieldDragMove: (id: string, xPt: number, yPt: number) => void;
@@ -52,6 +54,7 @@ export function Canvas({
   onImageFit,
   onImageEditCancel,
   onImageEditDone,
+  onImageLock,
   onImageDelete,
   onFieldDragStart,
   onFieldDragMove,
@@ -64,6 +67,7 @@ export function Canvas({
   const pageHeightPx = heightPt * zoom;
 
   const selectedField = layout.fields.find((f) => f.id === selectedFieldId) ?? null;
+  const imageLocked = layout.background?.locked === true;
   const imageFrame = layout.background ? resolveImageFrame(widthPt, heightPt, layout.background) : null;
   const frameStyle = imageFrame
     ? {
@@ -89,11 +93,11 @@ export function Canvas({
     }
     onSelectField(null);
     // Like Canva: clicking the image selects it and shows its resize handles.
-    if (imageFrame && isInsideFrame(imageFrame, xPt, yPt)) onStartImageEdit();
+    if (imageFrame && !imageLocked && isInsideFrame(imageFrame, xPt, yPt)) onStartImageEdit();
   }
 
   const isOverImage = (e: ReactMouseEvent<HTMLDivElement>) => {
-    if (!imageFrame) return false;
+    if (!imageFrame || imageLocked) return false;
     const rect = e.currentTarget.getBoundingClientRect();
     return isInsideFrame(imageFrame, (e.clientX - rect.left) / zoom, (e.clientY - rect.top) / zoom);
   };
@@ -256,6 +260,10 @@ export function Canvas({
           <div className="mx-1 h-4 w-px bg-zinc-200" />
           <Button size="sm" onClick={onImageEditCancel}>
             Cancel
+          </Button>
+          <Button size="sm" onClick={onImageLock}>
+            <Icon name="lock" size={13} />
+            Lock
           </Button>
           <Button size="sm" variant="primary" onClick={onImageEditDone}>
             Done

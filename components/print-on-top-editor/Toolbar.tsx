@@ -20,6 +20,8 @@ interface ToolbarProps {
   onRemoveImage: () => void;
   isEditingImage: boolean;
   onAdjustImage: () => void;
+  isImageLocked: boolean;
+  onToggleImageLock: () => void;
   isPlacingField: boolean;
   onToggleAddField: () => void;
   canUndo: boolean;
@@ -53,6 +55,8 @@ export function Toolbar({
   onRemoveImage,
   isEditingImage,
   onAdjustImage,
+  isImageLocked,
+  onToggleImageLock,
   isPlacingField,
   onToggleAddField,
   canUndo,
@@ -102,7 +106,7 @@ export function Toolbar({
 
       <Button
         variant="ghost"
-        disabled={isEditingImage || uploadProgress !== null}
+        disabled={isEditingImage || isImageLocked || uploadProgress !== null}
         onClick={() => fileInputRef.current?.click()}
       >
         <Icon name="image" size={15} />
@@ -121,15 +125,25 @@ export function Toolbar({
       />
       {hasBackground ? (
         <>
-          <Button variant="ghost" active={isEditingImage} onClick={onAdjustImage}>
+          <Button variant="ghost" active={isEditingImage} disabled={isImageLocked} onClick={onAdjustImage}>
             <Icon name="crop" size={15} />
             Adjust image
           </Button>
           <Button
+            variant="ghost"
+            size="icon"
+            active={isImageLocked}
+            disabled={isEditingImage}
+            tooltip={isImageLocked ? "Unlock image" : "Lock image so it can't be moved"}
+            onClick={onToggleImageLock}
+          >
+            <Icon name={isImageLocked ? "lock" : "unlock"} size={15} />
+          </Button>
+          <Button
             variant="ghost-danger"
             size="icon"
-            tooltip="Remove image"
-            disabled={isEditingImage}
+            tooltip={isImageLocked ? "Unlock the image to remove it" : "Remove image"}
+            disabled={isEditingImage || isImageLocked}
             onClick={onRemoveImage}
           >
             <Icon name="trash" size={15} />

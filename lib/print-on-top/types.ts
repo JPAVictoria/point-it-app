@@ -83,6 +83,8 @@ export interface BackgroundImage {
    * the page edges, in which case the image is clipped to the page.
    */
   frame?: ImageFrame;
+  /** When true the image can't be adjusted, replaced or removed until it's unlocked. */
+  locked?: boolean;
 }
 
 export interface ImageFrame {

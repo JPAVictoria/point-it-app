@@ -19,6 +19,8 @@ export const SHORTCUTS: { group: string; items: { label: string; keys: ShortcutK
     items: [
       { label: "Add text", keys: [["T"]] },
       { label: "Duplicate field", keys: [["mod", "D"]] },
+      { label: "Copy field", keys: [["mod", "C"]] },
+      { label: "Paste field", keys: [["mod", "V"]] },
       { label: "Delete field", keys: [["Delete"], ["Backspace"]] },
       { label: "Nudge 1 pt", keys: [["←↑→↓"]] },
       { label: "Nudge 10 pt", keys: [["shift", "←↑→↓"]] },

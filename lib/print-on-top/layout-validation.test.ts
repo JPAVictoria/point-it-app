@@ -42,6 +42,14 @@ describe("parseLayoutContent", () => {
     expect(parseLayoutContent({ ...validContent(), background: null }, LAYOUT_ID).background).toBeNull();
   });
 
+  it("keeps the image lock, and treats a missing or non-true lock as unlocked", () => {
+    const locked = { ...validContent(), background: { ...validContent().background, locked: true } };
+    expect(parseLayoutContent(locked, LAYOUT_ID).background?.locked).toBe(true);
+    expect(parseLayoutContent(validContent(), LAYOUT_ID).background?.locked).toBeUndefined();
+    const junk = { ...validContent(), background: { ...validContent().background, locked: "yes" } };
+    expect(parseLayoutContent(junk, LAYOUT_ID).background?.locked).toBeUndefined();
+  });
+
   it("rejects image paths outside the layout's own folder", () => {
     const content = validContent();
     content.background.storagePath = `11111111-1111-1111-1111-111111111111/${IMAGE_ID}.png`;

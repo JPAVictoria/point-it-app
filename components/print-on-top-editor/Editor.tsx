@@ -37,6 +37,13 @@ const NUDGE_KEYS: Record<string, [number, number]> = {
   ArrowDown: [0, 1],
 };
 
+/**
+ * The copied field. Module-level so it survives opening another layout in the
+ * same tab; `pastes` counts pastes since the copy so each one lands offset
+ * from the last instead of stacking.
+ */
+let fieldClipboard: { field: TextFieldModel; pastes: number } | null = null;
+
 /** Canvas padding (p-10 on each side) plus the ruler, subtracted before fitting the page. */
 const CANVAS_CHROME_PX = 80 + RULER_THICKNESS;
 
@@ -105,11 +112,28 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
   }, [widthPt, heightPt]);
 
   function handleStartImageEdit() {
-    if (!layout.background || isEditingImage) return;
+    if (!layout.background || layout.background.locked || isEditingImage) return;
     setSelectedFieldId(null);
     setIsPlacingField(false);
     history.beginGesture();
     setImageEditSnapshot(layout);
+  }
+
+  function handleToggleImageLock() {
+    if (!layout.background || isEditingImage) return;
+    history.commit((current) =>
+      current.background
+        ? { ...current, background: { ...current.background, locked: current.background.locked ? undefined : true } }
+        : current
+    );
+  }
+
+  /** Keeps the adjustment and locks the image, as a single undo step. */
+  function handleImageLockFromEdit() {
+    history.setLive((current) =>
+      current.background ? { ...current, background: { ...current.background, locked: true } } : current
+    );
+    handleImageEditDone();
   }
 
   function handleImageFrameChange(frame: ImageFrame) {
@@ -189,6 +213,13 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
         else if (key === "s") autosave.saveNow();
         else if (key === "p") handlePrintPreview();
         else if (key === "d") handleDuplicateSelected();
+        else if (key === "c") {
+          if (!selectedField) return;
+          fieldClipboard = { field: selectedField, pastes: 0 };
+        } else if (key === "v") {
+          if (!fieldClipboard) return;
+          handlePasteField(fieldClipboard);
+        }
         else if (key === "=" || key === "+") setZoom((z) => clampZoom(z + ZOOM_STEP));
         else if (key === "-") setZoom((z) => clampZoom(z - ZOOM_STEP));
         else if (key === "0") handleZoomFit();
@@ -223,13 +254,20 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
     setSelectedFieldId(copy.id);
   }
 
+  function handlePasteField(clipboard: NonNullable<typeof fieldClipboard>) {
+    clipboard.pastes += 1;
+    const copy = duplicateTextField(clipboard.field, clipboard.pastes * 10);
+    history.commit((current) => ({ ...current, fields: [...current.fields, copy] }));
+    setSelectedFieldId(copy.id);
+  }
+
   /**
    * Uploads the image and a thumbnail straight to Supabase Storage through
    * signed URLs, then points the layout at them. The layout only changes once
    * both uploads succeed, so autosave never stores a path to a missing file.
    */
   async function handleUploadImage(file: File) {
-    if (uploadProgress !== null) return;
+    if (uploadProgress !== null || layout.background?.locked) return;
     const problem = checkImageFile(file);
     if (problem) {
       setError(problem);
@@ -285,6 +323,7 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
   }
 
   function handleRemoveImage() {
+    if (layout.background?.locked) return;
     history.commit((current) => ({ ...current, background: null }));
   }
 
@@ -325,7 +364,7 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
       page,
       // Picking a different fit mode drops any manual adjustment so the choice takes effect.
       background:
-        current.background && fitMode
+        current.background && fitMode && !current.background.locked
           ? {
               ...current.background,
               fitMode,
@@ -358,6 +397,8 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
         onRemoveImage={() => setConfirm("remove-image")}
         isEditingImage={isEditingImage}
         onAdjustImage={handleStartImageEdit}
+        isImageLocked={layout.background?.locked === true}
+        onToggleImageLock={handleToggleImageLock}
         isPlacingField={isPlacingField}
         onToggleAddField={() => setIsPlacingField((v) => !v)}
         canUndo={history.canUndo}
@@ -429,6 +470,7 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
           onImageFit={handleImageFit}
           onImageEditCancel={handleImageEditCancel}
           onImageEditDone={handleImageEditDone}
+          onImageLock={handleImageLockFromEdit}
           onImageDelete={handleDeleteImageFromEdit}
           onFieldDragStart={history.beginGesture}
           onFieldDragMove={handleFieldDragMove}

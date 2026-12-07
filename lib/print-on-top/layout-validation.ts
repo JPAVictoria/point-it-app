@@ -170,6 +170,7 @@ export function parseBackground(value: unknown, layoutId: string): BackgroundIma
     naturalHeightPx: num(v.naturalHeightPx, "background.naturalHeightPx", 1, 100000),
     fitMode: oneOf(v.fitMode, "background.fitMode", ["contain", "stretch"] as const),
     frame: v.frame === undefined || v.frame === null ? undefined : parseFrame(v.frame),
+    locked: v.locked === true ? true : undefined,
   };
 }
 
