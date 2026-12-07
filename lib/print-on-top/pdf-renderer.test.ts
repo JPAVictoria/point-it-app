@@ -76,7 +76,7 @@ describe("computeFieldPositions", () => {
     const positions = await computeFieldPositions(layout);
 
     expect(positions).toHaveLength(1);
-    expect(Object.keys(positions[0]).sort()).toEqual(["text", "x", "y"]);
+    expect(Object.keys(positions[0]).sort()).toEqual(["dataKey", "text", "x", "y"]);
     expect(positions[0].text).toBe("ACME");
     expect(positions[0].x).toBe(50);
     // Baseline sits below the top edge (y flipped to bottom-left origin, minus ascent).

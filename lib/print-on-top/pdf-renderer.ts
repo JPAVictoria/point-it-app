@@ -164,7 +164,7 @@ export async function computeFieldPositions(layout: LayoutConfig): Promise<Field
       font,
       field.maxWidth
     );
-    positions.push({ text, x: roundTo2(x), y: roundTo2(y) });
+    positions.push({ dataKey: field.name, text, x: roundTo2(x), y: roundTo2(y) });
   }
 
   return positions;

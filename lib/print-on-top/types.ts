@@ -118,8 +118,10 @@ export interface LayoutSummary extends LayoutConfig {
 /** Values keyed by TextField.name, used to fill a layout for rendering. */
 export type LayoutValues = Record<string, string>;
 
-/** One entry of the JSON export: a field's text and its pdf-lib drawText position. */
+/** One entry of the JSON export: a field's data key, text and its pdf-lib drawText position. */
 export interface FieldPosition {
+  /** The field's data key (TextField.name), used to bind real data to this position. */
+  dataKey: string;
   text: string;
   x: number;
   y: number;
