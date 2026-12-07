@@ -1,4 +1,4 @@
-import { PDFDocument } from "pdf-lib";
+import { decodePDFRawStream, PDFContentStream, PDFDocument, PDFRawStream, StandardFonts } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 import { createEmptyLayout, createTextField } from "./factory";
 import { computeFieldPositions, countPages, previewRows, renderLayoutPreview, renderLayoutToPdf } from "./pdf-renderer";
@@ -195,5 +195,57 @@ describe("repeating groups", () => {
     expect(qty.group).toEqual({ key: "orderItems", rowSpacing: 20, maxRows: 5 });
     const [noMax] = (await computeFieldPositions(groupedLayout())).slice(1);
     expect(noMax.group).toEqual({ key: "orderItems", rowSpacing: 20 });
+  });
+});
+
+describe("delivery address example: template + max characters + line spacing", () => {
+  /** Reads the baseline y of every drawn line from the page's content stream, top to bottom. */
+  async function lineBaselines(pdf: Uint8Array): Promise<number[]> {
+    const doc = await PDFDocument.load(pdf);
+    const contents = doc.getPage(0).node.normalizedEntries().Contents;
+    let text = "";
+    for (let i = 0; i < (contents?.size() ?? 0); i += 1) {
+      const stream = contents?.lookup(i);
+      const data = stream instanceof PDFRawStream ? decodePDFRawStream(stream).decode() : (stream as PDFContentStream).getUnencodedContents();
+      text += Buffer.from(data).toString("latin1");
+    }
+    return [...text.matchAll(/1 0 0 1 [\d.]+ ([\d.]+) Tm/g)].map((m) => Number(m[1]));
+  }
+
+  function addressLayout(lineSpacing?: number) {
+    const layout = createEmptyLayout("Test");
+    layout.page = { widthPt: 612, heightPt: 792, displayUnit: "in", orientation: "portrait" };
+    const f = createTextField(40, 100);
+    f.name = "customer.deliveryAddress";
+    f.sampleValue = "LOT 4B & 5A SINGER CMPD. ORTIGAS EXTN. AVE S";
+    f.template = "DEL TO: ${customer.deliveryAddress}";
+    f.maxChars = 51;
+    f.lineSpacing = lineSpacing;
+    layout.fields = [f];
+    return layout;
+  }
+
+  it("wraps the printed line (prefix included) at the limit and puts line 2 exactly one line spacing below", async () => {
+    const ys = await lineBaselines(await renderLayoutToPdf(addressLayout(24), { "customer.deliveryAddress": "LOT 4B & 5A SINGER CMPD. ORTIGAS EXTN. AVE S" }));
+    expect(ys).toHaveLength(2);
+    expect(ys[0] - ys[1]).toBeCloseTo(24, 5);
+  });
+
+  it("uses the font's natural line height when no line spacing is set", async () => {
+    const ys = await lineBaselines(await renderLayoutToPdf(addressLayout(), {}));
+    expect(ys).toHaveLength(2);
+    const font = await (await PDFDocument.create()).embedFont(StandardFonts.Helvetica);
+    expect(ys[0] - ys[1]).toBeCloseTo(font.heightAtSize(12, { descender: true }), 5);
+  });
+
+  it("exports the bare address, the template, the limit and the line spacing", async () => {
+    const [p] = await computeFieldPositions(addressLayout(24));
+    expect(p).toMatchObject({
+      dataKey: "customer.deliveryAddress",
+      text: "LOT 4B & 5A SINGER CMPD. ORTIGAS EXTN. AVE S",
+      template: "DEL TO: ${customer.deliveryAddress}",
+      maxChars: 51,
+      lineSpacing: 24,
+    });
   });
 });

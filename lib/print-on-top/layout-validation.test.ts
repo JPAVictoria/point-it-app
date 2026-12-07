@@ -149,3 +149,13 @@ describe("template", () => {
     expect(parseLayoutContent(content, LAYOUT_ID).fields[0].template).toBeUndefined();
   });
 });
+
+describe("line spacing", () => {
+  it("keeps a positive spacing and rejects zero", () => {
+    const content = validContent();
+    content.fields[0] = { ...content.fields[0], lineSpacing: 24 } as never;
+    expect(parseLayoutContent(content, LAYOUT_ID).fields[0].lineSpacing).toBe(24);
+    content.fields[0] = { ...content.fields[0], lineSpacing: 0 } as never;
+    expect(() => parseLayoutContent(content, LAYOUT_ID)).toThrow(LayoutValidationError);
+  });
+});

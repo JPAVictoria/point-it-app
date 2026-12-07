@@ -55,7 +55,7 @@ export function FieldBox({ field, text, scale, selected, onPointerDown, ghost }:
         fontWeight: cssFontWeight(field.fontFamily),
         fontStyle: cssFontStyle(field.fontFamily),
         textAlign: field.alignment,
-        lineHeight: 1.15,
+        lineHeight: field.lineSpacing ? `${field.lineSpacing * scale}px` : 1.15,
         cursor: ghost ? "default" : "move",
         pointerEvents: ghost ? "none" : undefined,
         opacity: ghost ? 0.35 : undefined,
@@ -71,7 +71,15 @@ export function FieldBox({ field, text, scale, selected, onPointerDown, ghost }:
           : "outline-1 outline-transparent hover:outline-blue-400/60 hover:outline-dashed"
       }`}
     >
-      {text}
+      {field.lineSpacing ? (
+        // A fixed line height centers each line in its box; pull the text up so the first line stays at the
+        // field's y, as in the PDF, and the following lines step down by exactly the line spacing.
+        <div style={{ position: "relative", top: -((field.lineSpacing - field.fontSize * 1.15) / 2) * scale }}>
+          {text}
+        </div>
+      ) : (
+        text
+      )}
     </div>
   );
 }

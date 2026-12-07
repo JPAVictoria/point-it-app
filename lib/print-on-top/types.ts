@@ -73,6 +73,11 @@ export interface TextField {
   maxHeight?: number;
   /** Optional max characters per line; longer text continues on the next line. */
   maxChars?: number;
+  /**
+   * Optional fixed distance in points between the baselines of wrapped lines,
+   * to land each line on a pre-printed rule. Unset uses the font's natural line height.
+   */
+  lineSpacing?: number;
   enabled: boolean;
   /**
    * Present on date fields: a pattern like "MM/DD/YYYY" or "MMMM/DD/YY" (see
@@ -168,6 +173,8 @@ export interface FieldPosition {
   group?: { key: string; rowSpacing: number; maxRows?: number };
   /** Only when set on the field: the max characters per line the text wraps at. */
   maxChars?: number;
+  /** Only when set on the field: points between the baselines of wrapped lines; otherwise the font's natural line height. */
+  lineSpacing?: number;
   /** Only when the field has one: the template the value must be printed inside, e.g. "OS#: ${orderSlipNumber}". */
   template?: string;
 }

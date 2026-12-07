@@ -62,7 +62,7 @@ function drawField(
   const maxWidth = field.maxWidth;
   const lines = maxWidth ? byChars.flatMap((line) => wrapText(line, font, field.fontSize, maxWidth)) : byChars;
 
-  const lineHeight = font.heightAtSize(field.fontSize, { descender: true });
+  const lineHeight = field.lineSpacing ?? font.heightAtSize(field.fontSize, { descender: true });
   const maxLines = field.maxHeight
     ? Math.max(1, Math.floor(field.maxHeight / lineHeight))
     : lines.length;
@@ -220,6 +220,7 @@ export async function computeFieldPositions(layout: LayoutConfig): Promise<Field
       position.group = maxRows ? { key, rowSpacing, maxRows } : { key, rowSpacing };
     }
     if (field.maxChars) position.maxChars = field.maxChars;
+    if (field.lineSpacing) position.lineSpacing = field.lineSpacing;
     if (field.dateFormat) position.dateFormat = field.dateFormat;
     if (field.template) position.template = field.template;
     positions.push(position);

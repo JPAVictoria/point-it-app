@@ -155,6 +155,7 @@ function parseField(value: unknown, index: number): TextField {
     alignment: oneOf(v.alignment, `${path}.alignment`, ALIGNMENTS),
     maxWidth: optionalNum(v.maxWidth, `${path}.maxWidth`, 0, MAX_PT),
     maxHeight: optionalNum(v.maxHeight, `${path}.maxHeight`, 0, MAX_PT),
+    lineSpacing: optionalNum(v.lineSpacing, `${path}.lineSpacing`, 1, MAX_PT),
     maxChars: optionalInt(v.maxChars, `${path}.maxChars`, 1, 1000),
     enabled: v.enabled,
     dateFormat: optionalStr(v.dateFormat, `${path}.dateFormat`, MAX_DATE_FORMAT_LENGTH),

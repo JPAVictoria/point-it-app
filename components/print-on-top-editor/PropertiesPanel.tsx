@@ -278,8 +278,17 @@ function FieldForm({
             max={1000}
             onChange={(v) => update({ maxChars: v >= 1 ? Math.round(v) : undefined })}
           />
+          <NumberField
+            label="Line spacing"
+            suffix={unit}
+            value={draft.lineSpacing ? roundForUnit(fromPoints(draft.lineSpacing, unit), unit) : 0}
+            step={lengthStep}
+            min={0}
+            onChange={(v) => update({ lineSpacing: v > 0 ? Math.max(1, toPoints(v, unit)) : undefined })}
+          />
           <p className="text-[11px] leading-snug text-zinc-400">
-            0 means unconstrained. Max characters moves text to the next line once a line reaches that many
+            Line spacing is the distance between wrapped lines, to land each on a printed rule; 0 uses the font&apos;s
+            natural spacing. 0 means unconstrained. Max characters moves text to the next line once a line reaches that many
             characters. Max width wraps words; max height caps the wrapped lines.
           </p>
         </Section>
