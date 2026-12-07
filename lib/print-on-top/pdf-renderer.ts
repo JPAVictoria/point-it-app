@@ -1,6 +1,6 @@
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from "pdf-lib";
-import { FieldPosition, LayoutConfig, LayoutValues, StandardFontFamily } from "./types";
-import { hasPlaceholders, resolveFieldText, sampleValues, wrapByChars } from "./field-text";
+import { FieldPosition, GroupRows, LayoutConfig, LayoutValues, StandardFontFamily, TextField } from "./types";
+import { resolveFieldText, sampleValues, withFormattedDates, wrapByChars } from "./field-text";
 import { fieldToDrawParams } from "./coordinates";
 
 const STANDARD_FONT_MAP: Record<StandardFontFamily, StandardFonts> = {
@@ -103,33 +103,83 @@ function createFontLoader(pdfDoc: PDFDocument) {
 }
 
 /**
+ * How many pages the layout needs: one, plus continuation pages whenever a
+ * repeating group has more rows than its `maxRows`.
+ */
+export function countPages(fields: TextField[], rows: GroupRows): number {
+  let pages = 1;
+  for (const field of fields) {
+    const group = field.group;
+    if (!group?.maxRows) continue;
+    pages = Math.max(pages, Math.ceil((rows[group.key]?.length ?? 0) / group.maxRows));
+  }
+  return pages;
+}
+
+/**
  * Renders a layout filled with `values` into a PDF using pdf-lib. This is
  * the single rendering path shared by the editor's live preview and (in the
  * future) the real print-on-top document generators — both must call this
  * function so preview and final output can never drift apart.
  *
+ * Repeating fields (those with a `group`) take their data from `rows[group.key]`,
+ * one entry per row, and step down by the group's row spacing. When a group has
+ * more rows than its `maxRows`, the form is printed again on a continuation page
+ * (every other field repeats there) and the group carries on from its first row.
+ *
  * The background reference image is intentionally never drawn here.
  */
 export async function renderLayoutToPdf(
   layout: LayoutConfig,
-  values: LayoutValues
+  values: LayoutValues,
+  rows: GroupRows = {}
 ): Promise<Uint8Array> {
   const pdfDoc = await PDFDocument.create();
-  const page = pdfDoc.addPage([layout.page.widthPt, layout.page.heightPt]);
-
   const getFont = createFontLoader(pdfDoc);
+  const pageCount = countPages(layout.fields, rows);
+  const baseValues = withFormattedDates(layout.fields, values);
 
-  for (const field of layout.fields) {
-    const font = await getFont(field.fontFamily);
-    drawField(page, font, layout.page.heightPt, field, resolveFieldText(field, values));
+  for (let pageIndex = 0; pageIndex < pageCount; pageIndex += 1) {
+    const page = pdfDoc.addPage([layout.page.widthPt, layout.page.heightPt]);
+
+    for (const field of layout.fields) {
+      const font = await getFont(field.fontFamily);
+      const group = field.group;
+      if (!group) {
+        drawField(page, font, layout.page.heightPt, field, resolveFieldText(field, baseValues));
+        continue;
+      }
+
+      const groupRows = rows[group.key] ?? [];
+      const rowsPerPage = group.maxRows ?? Math.max(groupRows.length, 1);
+      const first = pageIndex * rowsPerPage;
+      for (let row = first; row < Math.min(groupRows.length, first + rowsPerPage); row += 1) {
+        const rowField = { ...field, y: field.y + (row - first) * group.rowSpacing };
+        drawField(page, font, layout.page.heightPt, rowField, resolveFieldText(field, { ...baseValues, ...withFormattedDates(layout.fields, groupRows[row]) }));
+      }
+    }
   }
 
   return pdfDoc.save();
 }
 
+/**
+ * Rows for the editor's demo: each group repeats its fields' sample text
+ * `previewRows` times.
+ */
+export function previewRows(fields: TextField[]): GroupRows {
+  const rows: GroupRows = {};
+  for (const field of fields) {
+    if (field.group && !rows[field.group.key]) {
+      rows[field.group.key] = Array.from({ length: field.group.previewRows }, () => ({}));
+    }
+  }
+  return rows;
+}
+
 /** Convenience helper for the editor's "Preview" action: renders with each field's own sample value. */
 export function renderLayoutPreview(layout: LayoutConfig): Promise<Uint8Array> {
-  return renderLayoutToPdf(layout, sampleValues(layout.fields));
+  return renderLayoutToPdf(layout, sampleValues(layout.fields), previewRows(layout.fields));
 }
 
 function roundTo2(value: number): number {
@@ -150,10 +200,12 @@ export async function computeFieldPositions(layout: LayoutConfig): Promise<Field
 
   for (const field of layout.fields) {
     if (!field.enabled) continue;
-    const text = resolveFieldText(field, samples) || field.label;
+    const printed = resolveFieldText(field, samples) || field.label;
+    // With a template, `text` stays the bare value so the template is clearly separate in the export.
+    const text = field.template ? (samples[field.name] ?? "") : printed;
     const font = await getFont(field.fontFamily);
     const { x, y } = fieldToDrawParams(
-      wrapByChars(text, field.maxChars)[0],
+      wrapByChars(printed, field.maxChars)[0],
       field.x,
       field.y,
       field.fontSize,
@@ -163,9 +215,13 @@ export async function computeFieldPositions(layout: LayoutConfig): Promise<Field
       field.maxWidth
     );
     const position: FieldPosition = { dataKey: field.name, text, x: roundTo2(x), y: roundTo2(y) };
+    if (field.group) {
+      const { key, rowSpacing, maxRows } = field.group;
+      position.group = maxRows ? { key, rowSpacing, maxRows } : { key, rowSpacing };
+    }
     if (field.maxChars) position.maxChars = field.maxChars;
     if (field.dateFormat) position.dateFormat = field.dateFormat;
-    else if (hasPlaceholders(field.sampleValue)) position.template = field.sampleValue;
+    if (field.template) position.template = field.template;
     positions.push(position);
   }
 

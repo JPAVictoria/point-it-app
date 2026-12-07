@@ -4,7 +4,9 @@ import {
   StandardFontFamily,
   TextAlignment,
   TextField as TextFieldModel,
+  FieldGroup,
 } from "@/lib/print-on-top/types";
+import { createFieldGroup } from "@/lib/print-on-top/factory";
 import { fromPoints, roundForUnit, toPoints } from "@/lib/print-on-top/units";
 import {
   DATE_FORMAT_PRESETS,
@@ -70,11 +72,14 @@ function isDirty(draft: TextFieldModel, field: TextFieldModel): boolean {
  */
 function FieldForm({
   field,
+  groupKeys,
   unit,
   onChange,
   onDelete,
 }: {
   field: TextFieldModel;
+  /** Keys of every repeating group in the layout, including this field's own. */
+  groupKeys: string[];
   unit: LengthUnit;
   onChange: (patch: Partial<TextFieldModel>) => void;
   onDelete: () => void;
@@ -89,6 +94,20 @@ function FieldForm({
 
   function update(patch: Partial<TextFieldModel>) {
     setDraft((d) => ({ ...d, ...patch }));
+  }
+
+  // Another group already using the key would merge the two, so it has to be unique.
+  const otherGroupKeys = groupKeys.filter((k) => k !== field.group?.key);
+  const groupKeyProblem = !draft.group
+    ? null
+    : draft.group.key.trim() === ""
+      ? "Enter a group key."
+      : otherGroupKeys.includes(draft.group.key.trim())
+        ? "Another group already uses this key."
+        : null;
+
+  function updateGroup(patch: Partial<FieldGroup>) {
+    if (draft.group) update({ group: { ...draft.group, ...patch } });
   }
 
   function setIsDate(isDate: boolean) {
@@ -106,8 +125,8 @@ function FieldForm({
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!dirty) return;
-    onChange(draft);
+    if (!dirty || groupKeyProblem) return;
+    onChange(draft.group ? { ...draft, group: { ...draft.group, key: draft.group.key.trim() } } : draft);
   }
 
   return (
@@ -151,17 +170,11 @@ function FieldForm({
                 />
               ) : null}
               <p className="text-[11px] leading-snug text-zinc-400">
-                Shows as <span className="font-medium text-zinc-600">{resolveFieldText(draft) || "—"}</span>. Tokens:
-                YYYY YY · MMMM MMM MM M · DD D · dddd ddd · [literal text]
+                Tokens: YYYY YY · MMMM MMM MM M · DD D · dddd ddd · [literal text]
               </p>
             </>
           ) : (
-            <>
-              <TextField label="Text" value={draft.sampleValue} onChange={(sampleValue) => update({ sampleValue })} />
-              <p className="text-[11px] leading-snug text-zinc-400">
-                {"Insert data with ${dataKey}, e.g. PO Number: ${poNumber}. In the preview it shows the sample text of the field with that data key."}
-              </p>
-            </>
+            <TextField label="Text" value={draft.sampleValue} onChange={(sampleValue) => update({ sampleValue })} />
           )}
           <Switch
             label="Date field"
@@ -173,6 +186,21 @@ function FieldForm({
             <TextField label="Data key" mono value={draft.name} onChange={(name) => update({ name })} />
             <TextField label="Label" value={draft.label} onChange={(label) => update({ label })} />
           </div>
+          <TextField
+            label="Template (optional)"
+            mono
+            value={draft.template ?? ""}
+            placeholder={"OS#: ${" + draft.name + "}"}
+            onChange={(template) => update({ template: template === "" ? undefined : template })}
+          />
+          <p className="text-[11px] leading-snug text-zinc-400">
+            {"Prints the text inside this template. Use ${" + draft.name + "} for this field's own value, or ${otherKey} for another field's."}
+            {draft.template || draft.dateFormat !== undefined ? (
+              <>
+                {" "}Shows as <span className="font-medium text-zinc-600">{resolveFieldText(draft) || "—"}</span>
+              </>
+            ) : null}
+          </p>
         </Section>
 
         <Section title="Position">
@@ -256,6 +284,62 @@ function FieldForm({
           </p>
         </Section>
 
+        <Section title="Repeat">
+          <Switch
+            label="Repeat down"
+            description="For lines like order items"
+            checked={draft.group !== undefined}
+            onChange={(on) =>
+              update({ group: on ? createFieldGroup(groupKeys, draft.fontSize) : undefined })
+            }
+          />
+          {draft.group ? (
+            <>
+              <TextField
+                label="Group key"
+                mono
+                value={draft.group.key}
+                placeholder="orderItems"
+                onChange={(key) => updateGroup({ key })}
+              />
+              {groupKeyProblem ? <p className="text-[11px] leading-snug text-red-600">{groupKeyProblem}</p> : null}
+              <div className="grid grid-cols-2 gap-2">
+                <NumberField
+                  label="Row spacing"
+                  suffix={unit}
+                  value={roundForUnit(fromPoints(draft.group.rowSpacing, unit), unit)}
+                  step={lengthStep}
+                  min={0.1}
+                  onChange={(v) => updateGroup({ rowSpacing: Math.max(1, toPoints(v, unit)) })}
+                />
+                <NumberField
+                  label="Max rows"
+                  suffix="rows"
+                  value={draft.group.maxRows ?? 0}
+                  step={1}
+                  min={0}
+                  max={1000}
+                  onChange={(v) => updateGroup({ maxRows: v >= 1 ? Math.round(v) : undefined })}
+                />
+              </div>
+              <NumberField
+                label="Rows to show in preview"
+                suffix="rows"
+                value={draft.group.previewRows}
+                step={1}
+                min={1}
+                max={50}
+                onChange={(v) => updateGroup({ previewRows: Math.min(50, Math.max(1, Math.round(v))) })}
+              />
+              <p className="text-[11px] leading-snug text-zinc-400">
+                This field is row 1; the rest step down by the row spacing. Group settings apply to every field in
+                &ldquo;{draft.group.key}&rdquo;. Max rows 0 means no limit; more rows than that continue on another
+                page. Preview rows are for demo only and aren&apos;t exported.
+              </p>
+            </>
+          ) : null}
+        </Section>
+
         <Section title="Output">
           <Switch
             label="Include in PDF and export"
@@ -274,7 +358,7 @@ function FieldForm({
         <Button disabled={!dirty} onClick={() => setDraft(field)}>
           Discard
         </Button>
-        <Button type="submit" variant="primary" disabled={!dirty}>
+        <Button type="submit" variant="primary" disabled={!dirty || groupKeyProblem !== null}>
           Apply
         </Button>
       </div>
@@ -337,6 +421,7 @@ export function PropertiesPanel({
         <FieldForm
           key={JSON.stringify(selectedField)}
           field={selectedField}
+          groupKeys={fields.flatMap((f) => (f.group ? [f.group.key] : []))}
           unit={unit}
           onChange={onChange}
           onDelete={onDelete}

@@ -8,7 +8,7 @@ import {
   PageSize,
   TextField as TextFieldModel,
 } from "@/lib/print-on-top/types";
-import { createTextField, duplicateTextField } from "@/lib/print-on-top/factory";
+import { createFieldGroup, createTextField, duplicateTextField } from "@/lib/print-on-top/factory";
 import { clampZoom, computeFitZoom, ZOOM_STEP } from "@/lib/print-on-top/zoom";
 import { findPreset } from "@/lib/print-on-top/paper-sizes";
 import { formatDimensions } from "@/lib/print-on-top/units";
@@ -349,9 +349,34 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
 
   function handleFieldPropertyChange(patch: Partial<TextFieldModel>) {
     if (!selectedField) return;
+    const oldGroupKey = selectedField.group?.key;
     history.commit((current) => ({
       ...current,
-      fields: current.fields.map((f) => (f.id === selectedField.id ? { ...f, ...patch } : f)),
+      fields: current.fields.map((f) => {
+        if (f.id === selectedField.id) return { ...f, ...patch };
+        // Every field in a repeating group carries the same group settings, so a change reaches all of them.
+        if (oldGroupKey && patch.group && f.group?.key === oldGroupKey) return { ...f, group: patch.group };
+        return f;
+      }),
+    }));
+  }
+
+  function handleRepeatSelected() {
+    if (selectedFields.length === 0) return;
+    const group = createFieldGroup(
+      layout.fields.flatMap((f) => (f.group ? [f.group.key] : [])),
+      Math.max(...selectedFields.map((f) => f.fontSize))
+    );
+    history.commit((current) => ({
+      ...current,
+      fields: current.fields.map((f) => (selectedFieldIds.includes(f.id) ? { ...f, group } : f)),
+    }));
+  }
+
+  function handleStopRepeating() {
+    history.commit((current) => ({
+      ...current,
+      fields: current.fields.map((f) => (selectedFieldIds.includes(f.id) ? { ...f, group: undefined } : f)),
     }));
   }
 
@@ -504,6 +529,8 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
           onFieldsMove={handleFieldsMove}
           onFieldDragEnd={history.endGesture}
           onAlign={handleAlign}
+          onRepeatDown={handleRepeatSelected}
+          onStopRepeating={handleStopRepeating}
         />
         <PropertiesPanel
           fields={layout.fields}

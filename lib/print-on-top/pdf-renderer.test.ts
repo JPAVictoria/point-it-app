@@ -1,7 +1,7 @@
 import { PDFDocument } from "pdf-lib";
 import { describe, expect, it } from "vitest";
 import { createEmptyLayout, createTextField } from "./factory";
-import { computeFieldPositions, renderLayoutToPdf } from "./pdf-renderer";
+import { computeFieldPositions, countPages, previewRows, renderLayoutPreview, renderLayoutToPdf } from "./pdf-renderer";
 
 describe("renderLayoutToPdf", () => {
   it("produces a PDF with the configured page dimensions", async () => {
@@ -86,27 +86,40 @@ describe("computeFieldPositions", () => {
 });
 
 describe("computeFieldPositions with dates and templates", () => {
-  it("exports formatted dates and filled templates, with the pattern or template alongside", async () => {
+  it("keeps text as the bare value and exports the template and date format beside it", async () => {
     const layout = createEmptyLayout("Test");
-    const po = createTextField(10, 10);
-    po.name = "poNumber";
-    po.sampleValue = "PO-77";
-    const poLine = createTextField(10, 40);
-    poLine.name = "poLine";
-    poLine.sampleValue = "PO Number: ${poNumber}";
+    const os = createTextField(10, 10);
+    os.name = "orderSlipNumber";
+    os.sampleValue = "559709";
+    os.template = "OS#: ${orderSlipNumber}";
+    const plain = createTextField(10, 40);
+    plain.name = "customer";
+    plain.sampleValue = "Jane";
     const issued = createTextField(10, 70);
     issued.name = "issued";
     issued.sampleValue = "2026-12-07";
     issued.dateFormat = "MMMM/DD/YY";
-    layout.fields = [po, poLine, issued];
+    layout.fields = [os, plain, issued];
 
     const [a, b, c] = await computeFieldPositions(layout);
 
-    expect(a).toMatchObject({ dataKey: "poNumber", text: "PO-77" });
-    expect(a).not.toHaveProperty("template");
-    expect(a).not.toHaveProperty("dateFormat");
-    expect(b).toMatchObject({ dataKey: "poLine", text: "PO Number: PO-77", template: "PO Number: ${poNumber}" });
+    expect(a).toMatchObject({ dataKey: "orderSlipNumber", text: "559709", template: "OS#: ${orderSlipNumber}" });
+    expect(b).toMatchObject({ dataKey: "customer", text: "Jane" });
+    expect(b).not.toHaveProperty("template");
+    expect(b).not.toHaveProperty("dateFormat");
     expect(c).toMatchObject({ dataKey: "issued", text: "December/07/26", dateFormat: "MMMM/DD/YY" });
+  });
+
+  it("prints the template around the value in the PDF", async () => {
+    const layout = createEmptyLayout("Test");
+    const os = createTextField(10, 10);
+    os.name = "orderSlipNumber";
+    os.sampleValue = "559709";
+    layout.fields = [os];
+    const bare = await renderLayoutToPdf(layout, {});
+    os.template = "OS#: ${orderSlipNumber}";
+    const withTemplate = await renderLayoutToPdf(layout, {});
+    expect(Buffer.from(bare).equals(Buffer.from(withTemplate))).toBe(false);
   });
 });
 
@@ -126,5 +139,61 @@ describe("max characters per line", () => {
     const [position] = await computeFieldPositions(layout);
     expect(position).toMatchObject({ dataKey: "address", maxChars: 30 });
     expect(position.text).toBe("A. SINGER COMPOUND SAN ISIDRO TAYTAY RIZAL");
+  });
+});
+
+describe("repeating groups", () => {
+  function groupedLayout(maxRows?: number) {
+    const layout = createEmptyLayout("Test");
+    const header = createTextField(50, 30);
+    header.name = "customer";
+    header.sampleValue = "Jane";
+    const item = createTextField(50, 100);
+    item.name = "item";
+    item.sampleValue = "Widget";
+    item.group = { key: "orderItems", rowSpacing: 20, maxRows, previewRows: 3 };
+    const qty = createTextField(250, 100);
+    qty.name = "qty";
+    qty.sampleValue = "1";
+    qty.group = { ...item.group };
+    layout.fields = [header, item, qty];
+    return layout;
+  }
+  const rows = (n: number) => ({ orderItems: Array.from({ length: n }, (_, i) => ({ item: `Item ${i}`, qty: String(i) })) });
+
+  it("needs a continuation page for rows beyond maxRows, and none otherwise", () => {
+    const fields = groupedLayout(5).fields;
+    expect(countPages(fields, rows(5))).toBe(1);
+    expect(countPages(fields, rows(6))).toBe(2);
+    expect(countPages(fields, rows(11))).toBe(3);
+    expect(countPages(fields, {})).toBe(1);
+    expect(countPages(groupedLayout().fields, rows(500))).toBe(1);
+  });
+
+  it("renders one PDF page per continuation", async () => {
+    const doc = await PDFDocument.load(await renderLayoutToPdf(groupedLayout(5), {}, rows(12)));
+    expect(doc.getPageCount()).toBe(3);
+  });
+
+  it("draws nothing for a group that has no rows", async () => {
+    const withRows = await renderLayoutToPdf(groupedLayout(), {}, rows(2));
+    const without = await renderLayoutToPdf(groupedLayout(), {}, {});
+    expect(Buffer.from(withRows).equals(Buffer.from(without))).toBe(false);
+  });
+
+  it("previews each group's fields previewRows times, with continuation when over maxRows", async () => {
+    const layout = groupedLayout(2);
+    expect(previewRows(layout.fields)).toEqual({ orderItems: [{}, {}, {}] });
+    const doc = await PDFDocument.load(await renderLayoutPreview(layout));
+    expect(doc.getPageCount()).toBe(2);
+  });
+
+  it("exports the group on each repeating field, without the demo settings", async () => {
+    const [customer, item, qty] = await computeFieldPositions(groupedLayout(5));
+    expect(customer).not.toHaveProperty("group");
+    expect(item.group).toEqual({ key: "orderItems", rowSpacing: 20, maxRows: 5 });
+    expect(qty.group).toEqual({ key: "orderItems", rowSpacing: 20, maxRows: 5 });
+    const [noMax] = (await computeFieldPositions(groupedLayout())).slice(1);
+    expect(noMax.group).toEqual({ key: "orderItems", rowSpacing: 20 });
   });
 });

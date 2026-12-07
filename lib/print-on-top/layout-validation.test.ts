@@ -118,3 +118,34 @@ describe("max characters", () => {
     expect(() => parseLayoutContent(content, LAYOUT_ID)).toThrow(LayoutValidationError);
   });
 });
+
+describe("field groups", () => {
+  it("keeps a valid group and defaults the demo rows", () => {
+    const content = validContent();
+    content.fields[0] = { ...content.fields[0], group: { key: "orderItems", rowSpacing: 18, maxRows: 10 } } as never;
+    const group = parseLayoutContent(content, LAYOUT_ID).fields[0].group;
+    expect(group).toEqual({ key: "orderItems", rowSpacing: 18, maxRows: 10, previewRows: 3 });
+  });
+
+  it("rejects a blank key, a zero spacing and a fractional max", () => {
+    for (const group of [
+      { key: "  ", rowSpacing: 18 },
+      { key: "a", rowSpacing: 0 },
+      { key: "a", rowSpacing: 18, maxRows: 2.5 },
+    ]) {
+      const content = validContent();
+      content.fields[0] = { ...content.fields[0], group } as never;
+      expect(() => parseLayoutContent(content, LAYOUT_ID)).toThrow(LayoutValidationError);
+    }
+  });
+});
+
+describe("template", () => {
+  it("keeps a field's template and treats a blank one as none", () => {
+    const content = validContent();
+    content.fields[0] = { ...content.fields[0], template: "OS#: ${orderSlipNumber}" } as never;
+    expect(parseLayoutContent(content, LAYOUT_ID).fields[0].template).toBe("OS#: ${orderSlipNumber}");
+    content.fields[0] = { ...content.fields[0], template: "" } as never;
+    expect(parseLayoutContent(content, LAYOUT_ID).fields[0].template).toBeUndefined();
+  });
+});

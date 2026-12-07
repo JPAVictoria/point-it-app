@@ -152,6 +152,13 @@ const PATHS = {
       <rect x="14" y="9" width="4" height="8" rx="1" />
     </>
   ),
+  repeatDown: (
+    <>
+      <rect x="4" y="3" width="16" height="5" rx="1" />
+      <rect x="4" y="10" width="16" height="5" rx="1" strokeDasharray="3 2" />
+      <path d="M12 18v3m0 0-2-2m2 2 2-2" />
+    </>
+  ),
   lock: (
     <>
       <rect width="18" height="11" x="3" y="11" rx="2" />

@@ -8,7 +8,9 @@ interface FieldBoxProps {
   scale: number;
   selected: boolean;
   /** Selection and drag are handled by the canvas so a whole group can move together. */
-  onPointerDown: (e: ReactPointerEvent<HTMLDivElement>) => void;
+  onPointerDown?: (e: ReactPointerEvent<HTMLDivElement>) => void;
+  /** A dimmed demo copy of a repeating field: not clickable and invisible to selection and snapping. */
+  ghost?: boolean;
 }
 
 const FONT_CSS_FAMILY: Record<string, string> = {
@@ -31,16 +33,17 @@ export function cssFontStyle(fontFamily: string): string {
   return fontFamily.includes("Oblique") || fontFamily.includes("Italic") ? "italic" : "normal";
 }
 
-export function FieldBox({ field, text, scale, selected, onPointerDown }: FieldBoxProps) {
+export function FieldBox({ field, text, scale, selected, onPointerDown, ghost }: FieldBoxProps) {
   if (!field.enabled) return null;
 
   return (
     <div
-      role="button"
-      tabIndex={0}
-      data-field-id={field.id}
+      role={ghost ? undefined : "button"}
+      tabIndex={ghost ? undefined : 0}
+      aria-hidden={ghost || undefined}
+      data-field-id={ghost ? undefined : field.id}
       onPointerDown={onPointerDown}
-      onClick={(e) => e.stopPropagation()}
+      onClick={ghost ? undefined : (e) => e.stopPropagation()}
       style={{
         position: "absolute",
         left: field.x * scale,
@@ -53,13 +56,17 @@ export function FieldBox({ field, text, scale, selected, onPointerDown }: FieldB
         fontStyle: cssFontStyle(field.fontFamily),
         textAlign: field.alignment,
         lineHeight: 1.15,
-        cursor: "move",
+        cursor: ghost ? "default" : "move",
+        pointerEvents: ghost ? "none" : undefined,
+        opacity: ghost ? 0.35 : undefined,
         touchAction: "none",
         whiteSpace: field.maxWidth ? "pre-wrap" : "pre",
         userSelect: "none",
       }}
       className={`rounded-[2px] px-0.5 text-zinc-900 outline-offset-1 ${
-        selected
+        ghost
+          ? ""
+          : selected
           ? "bg-blue-500/8 outline-[1.5px] outline-blue-500 outline-solid"
           : "outline-1 outline-transparent hover:outline-blue-400/60 hover:outline-dashed"
       }`}

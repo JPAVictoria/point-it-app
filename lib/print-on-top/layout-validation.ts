@@ -1,5 +1,6 @@
 import {
   BackgroundImage,
+  FieldGroup,
   ImageFrame,
   LayoutContent,
   LengthUnit,
@@ -27,6 +28,8 @@ export const MAX_AUTHOR_NAME_LENGTH = 60;
 export const MAX_FIELDS = 300;
 const MAX_TEXT_LENGTH = 2000;
 const MAX_DATE_FORMAT_LENGTH = 50;
+const MAX_PREVIEW_ROWS = 50;
+const DEFAULT_PREVIEW_ROWS = 3;
 /** Generous upper bound for any length in points (~70 in). */
 const MAX_PT = 5000;
 
@@ -123,6 +126,19 @@ export function parsePage(value: unknown): PageSize {
   };
 }
 
+function parseGroup(value: unknown, path: string): FieldGroup | undefined {
+  if (value === undefined || value === null) return undefined;
+  const v = record(value, path);
+  const key = str(v.key, `${path}.key`, 100).trim();
+  if (!key) fail(`${path}.key`, "can't be empty");
+  return {
+    key,
+    rowSpacing: num(v.rowSpacing, `${path}.rowSpacing`, 1, MAX_PT),
+    maxRows: optionalInt(v.maxRows, `${path}.maxRows`, 1, 1000),
+    previewRows: optionalInt(v.previewRows, `${path}.previewRows`, 1, MAX_PREVIEW_ROWS) ?? DEFAULT_PREVIEW_ROWS,
+  };
+}
+
 function parseField(value: unknown, index: number): TextField {
   const path = `fields[${index}]`;
   const v = record(value, path);
@@ -142,6 +158,8 @@ function parseField(value: unknown, index: number): TextField {
     maxChars: optionalInt(v.maxChars, `${path}.maxChars`, 1, 1000),
     enabled: v.enabled,
     dateFormat: optionalStr(v.dateFormat, `${path}.dateFormat`, MAX_DATE_FORMAT_LENGTH),
+    template: optionalStr(v.template, `${path}.template`, MAX_TEXT_LENGTH),
+    group: parseGroup(v.group, `${path}.group`),
   };
 }
 

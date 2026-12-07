@@ -36,6 +36,22 @@ export interface PageSize {
   orientation: "portrait" | "landscape";
 }
 
+/**
+ * Settings for fields that repeat down the page, like the lines of an order.
+ * Every field in a group carries the same copy; the editor keeps them in sync.
+ * A field's own x / y describe the first row.
+ */
+export interface FieldGroup {
+  /** Identifies the group and the rows of data it takes, e.g. "orderItems". */
+  key: string;
+  /** Fixed distance in points from one row to the next, matching the form's ruled lines. */
+  rowSpacing: number;
+  /** Rows per page; more rows continue on another page. Unset means no limit. */
+  maxRows?: number;
+  /** Rows shown in the editor and the PDF preview, for demo only; never exported. */
+  previewRows: number;
+}
+
 export interface TextField {
   id: string;
   /** Machine identifier used to bind to real order data later, e.g. "customerName". */
@@ -63,6 +79,14 @@ export interface TextField {
    * `date-format.ts`). `sampleValue` then holds an ISO date, "YYYY-MM-DD".
    */
   dateFormat?: string;
+  /**
+   * Optional template the value is printed inside, e.g. "OS#: ${orderSlipNumber}".
+   * `${key}` is replaced by the field with that data key; a field's own key
+   * stands for its own value (`sampleValue`, or the real data at render time).
+   */
+  template?: string;
+  /** Set when the field repeats down the page as part of a group. */
+  group?: FieldGroup;
 }
 
 export interface BackgroundImage {
@@ -127,17 +151,23 @@ export interface LayoutSummary extends LayoutConfig {
 /** Values keyed by TextField.name, used to fill a layout for rendering. */
 export type LayoutValues = Record<string, string>;
 
+/** One set of values per row, keyed by FieldGroup.key, used to fill repeating fields. */
+export type GroupRows = Record<string, LayoutValues[]>;
+
 /** One entry of the JSON export: a field's data key, text and its pdf-lib drawText position. */
 export interface FieldPosition {
   /** The field's data key (TextField.name), used to bind real data to this position. */
   dataKey: string;
+  /** The field's value. When `template` is present this is the bare value (e.g. "559709"), not the printed text. */
   text: string;
   x: number;
   y: number;
   /** Date fields only: the pattern the text was formatted with. */
   dateFormat?: string;
+  /** Repeating fields only: the group's key, row spacing and rows per page (no demo settings). */
+  group?: { key: string; rowSpacing: number; maxRows?: number };
   /** Only when set on the field: the max characters per line the text wraps at. */
   maxChars?: number;
-  /** Fields whose text contains `${dataKey}` placeholders only: the unfilled text. */
+  /** Only when the field has one: the template the value must be printed inside, e.g. "OS#: ${orderSlipNumber}". */
   template?: string;
 }

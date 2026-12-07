@@ -37,6 +37,10 @@ interface CanvasProps {
   onFieldDragEnd: () => void;
   /** How far each field must move to align with the selected group. */
   onAlign: (deltas: Record<string, { dx: number; dy: number }>) => void;
+  /** Makes the selected fields repeat down the page as a group. */
+  onRepeatDown: () => void;
+  /** Takes the selected fields out of their repeating group. */
+  onStopRepeating: () => void;
 }
 
 /** How close (screen px) a dragged field must get to a guide before it snaps. */
@@ -96,6 +100,8 @@ export function Canvas({
   onFieldsMove,
   onFieldDragEnd,
   onAlign,
+  onRepeatDown,
+  onStopRepeating,
 }: CanvasProps) {
   const [hoveringImage, setHoveringImage] = useState(false);
   const [guides, setGuides] = useState<Guides>({ xs: [], ys: [] });
@@ -117,6 +123,7 @@ export function Canvas({
   const soleSelectedField =
     selectedFieldIds.length === 1 ? (layout.fields.find((f) => f.id === selectedFieldIds[0]) ?? null) : null;
   const samples = sampleValues(layout.fields);
+  const anySelectedRepeating = layout.fields.some((f) => f.group && selectedFieldIds.includes(f.id));
   const imageLocked = layout.background?.locked === true;
   const imageFrame = layout.background ? resolveImageFrame(widthPt, heightPt, layout.background) : null;
   const frameStyle = imageFrame
@@ -417,6 +424,22 @@ export function Canvas({
               )}
 
               <div className={isEditingImage ? "pointer-events-none opacity-40" : undefined}>
+                {/* Demo rows of repeating fields; the PDF preview also shows continuation pages. */}
+                {layout.fields.flatMap((field) => {
+                  const group = field.group;
+                  if (!group || !field.enabled) return [];
+                  const rows = Math.min(group.previewRows, group.maxRows ?? group.previewRows);
+                  return Array.from({ length: Math.max(0, rows - 1) }, (_, i) => (
+                    <FieldBox
+                      key={`${field.id}-row${i + 1}`}
+                      ghost
+                      field={{ ...field, y: field.y + (i + 1) * group.rowSpacing }}
+                      text={wrapByChars(displayText(field, samples), field.maxChars).join("\n")}
+                      scale={zoom}
+                      selected={false}
+                    />
+                  ));
+                })}
                 {layout.fields.map((field) => (
                   <FieldBox
                     key={field.id}
@@ -518,6 +541,16 @@ export function Canvas({
               </Button>
             </span>
           ))}
+          <span className="mx-1 h-4 w-px bg-zinc-200" />
+          <Button size="sm" variant="ghost" tooltip="Show these fields on every row" onClick={onRepeatDown}>
+            <Icon name="repeatDown" size={14} />
+            Repeat down
+          </Button>
+          {anySelectedRepeating ? (
+            <Button size="sm" variant="ghost" onClick={onStopRepeating}>
+              Stop repeating
+            </Button>
+          ) : null}
         </div>
       ) : null}
 

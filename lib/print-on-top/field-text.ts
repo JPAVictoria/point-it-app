@@ -1,46 +1,45 @@
 import { formatDate } from "./date-format";
 import { LayoutValues, TextField } from "./types";
 
-/** `${dataKey}` placeholders in a field's text, e.g. "PO Number: ${poNumber}". */
+/** `${dataKey}` placeholders in a field's template, e.g. "OS#: ${orderSlipNumber}". */
 const PLACEHOLDER = /\$\{\s*([\w.-]+)\s*\}/g;
-
-export function hasPlaceholders(text: string): boolean {
-  return new RegExp(PLACEHOLDER.source).test(text);
-}
 
 /** Replaces each `${key}` with `values[key]`; placeholders with no value are left as typed. */
 export function fillTemplate(template: string, values: LayoutValues): string {
   return template.replace(PLACEHOLDER, (whole, key: string) => values[key] ?? whole);
 }
 
-/** A date field's sample as formatted text; falls back to the raw sample if it isn't a valid date. */
+/** A date field's value as formatted text; falls back to the raw value if it isn't a valid date. */
 function dateText(field: TextField, value: string): string {
   return field.dateFormat ? (formatDate(value, field.dateFormat) ?? value) : value;
 }
 
 /**
- * The text a field shows. A value supplied for the field's own data key wins;
- * otherwise the sample is used — formatted for date fields, and with
- * `${dataKey}` placeholders filled from `values` for text fields.
+ * The text a field prints. Its value is whatever was supplied for its own data
+ * key, or else its sample text, formatted if it's a date field. If the field has
+ * a template, the value is then put into it: `${orderSlipNumber}` is this field's
+ * value, and `${otherKey}` is another field's.
  */
 export function resolveFieldText(field: TextField, values: LayoutValues = {}): string {
-  const provided = values[field.name];
-  if (provided !== undefined) return dateText(field, provided);
-  if (field.dateFormat) return dateText(field, field.sampleValue);
-  return fillTemplate(field.sampleValue, values);
+  const value = dateText(field, values[field.name] ?? field.sampleValue);
+  return field.template ? fillTemplate(field.template, { ...values, [field.name]: value }) : value;
 }
 
-/**
- * Sample values keyed by data key, for previewing. Fields whose text is a
- * template are left out, so they're expanded from the other fields' samples.
- */
+/** Every field's value (formatted for date fields) keyed by data key, for previewing and for filling templates. */
 export function sampleValues(fields: TextField[]): LayoutValues {
   const values: LayoutValues = {};
-  for (const field of fields) {
-    if (hasPlaceholders(field.sampleValue) && !field.dateFormat) continue;
-    values[field.name] = dateText(field, field.sampleValue);
-  }
+  for (const field of fields) values[field.name] = dateText(field, field.sampleValue);
   return values;
+}
+
+/** `values` with the supplied values of date fields formatted, so templates that use them print the formatted date. */
+export function withFormattedDates(fields: TextField[], values: LayoutValues): LayoutValues {
+  const result = { ...values };
+  for (const field of fields) {
+    const supplied = values[field.name];
+    if (field.dateFormat && supplied !== undefined) result[field.name] = dateText(field, supplied);
+  }
+  return result;
 }
 
 /**

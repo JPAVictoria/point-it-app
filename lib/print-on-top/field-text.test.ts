@@ -3,9 +3,9 @@ import { createTextField } from "./factory";
 import {
   displayText,
   fillTemplate,
-  hasPlaceholders,
   resolveFieldText,
   sampleValues,
+  withFormattedDates,
   wrapByChars,
 } from "./field-text";
 
@@ -21,26 +21,29 @@ describe("templates", () => {
     expect(fillTemplate("${a}-${a}", { a: "x" })).toBe("x-x");
   });
 
-  it("detects placeholders", () => {
-    expect(hasPlaceholders("TIN: ${tinNumber}")).toBe(true);
-    expect(hasPlaceholders("plain $5 {text}")).toBe(false);
+  it("puts the field's own value into its template", () => {
+    const f = field("orderSlipNumber", "559709", { template: "OS#: ${orderSlipNumber}" });
+    expect(f.sampleValue).toBe("559709");
+    expect(resolveFieldText(f, sampleValues([f]))).toBe("OS#: 559709");
   });
 
-  it("previews a template from other fields' samples", () => {
-    const fields = [field("poNumber", "PO-77"), field("poLine", "PO Number: ${poNumber}")];
-    const samples = sampleValues(fields);
-    expect(samples).toEqual({ poNumber: "PO-77" });
-    expect(resolveFieldText(fields[1], samples)).toBe("PO Number: PO-77");
+  it("uses real data for the field's own key, and other fields' values by their keys", () => {
+    const fields = [
+      field("poNumber", "PO-77"),
+      field("poLine", "unused", { template: "PO ${poNumber} / ${poLine}" }),
+    ];
+    expect(resolveFieldText(fields[1], { ...sampleValues(fields), poLine: "A1" })).toBe("PO PO-77 / A1");
+    expect(resolveFieldText(fields[1], sampleValues(fields))).toBe("PO PO-77 / unused");
   });
 
-  it("shows an unresolved placeholder literally in the preview", () => {
-    const f = field("tinLine", "TIN: ${tinNumber}");
+  it("shows an unresolved placeholder literally", () => {
+    const f = field("tinLine", "123", { template: "TIN: ${tinNumber}" });
     expect(displayText(f, sampleValues([f]))).toBe("TIN: ${tinNumber}");
   });
 
-  it("lets real data for the field's own key win", () => {
-    const f = field("poLine", "PO Number: ${poNumber}");
-    expect(resolveFieldText(f, { poLine: "custom" })).toBe("custom");
+  it("no longer treats placeholders typed into the text as a template", () => {
+    const f = field("x", "OS# ${559709}");
+    expect(resolveFieldText(f, sampleValues([f]))).toBe("OS# ${559709}");
   });
 });
 
@@ -56,12 +59,17 @@ describe("date fields", () => {
     expect(resolveFieldText(f, sampleValues([f]))).toBe("soon");
   });
 
-  it("can be used inside another field's template", () => {
-    const fields = [
-      field("issued", "2026-12-07", { dateFormat: "MM/DD/YYYY" }),
-      field("dateLine", "Date: ${issued}"),
-    ];
-    expect(resolveFieldText(fields[1], sampleValues(fields))).toBe("Date: 12/07/2026");
+  it("formats the date before it goes into a template", () => {
+    const f = field("issued", "2026-12-07", { dateFormat: "MM/DD/YYYY", template: "Date: ${issued}" });
+    expect(resolveFieldText(f, sampleValues([f]))).toBe("Date: 12/07/2026");
+  });
+
+  it("withFormattedDates formats supplied dates so other fields' templates print them formatted", () => {
+    const fields = [field("issued", "2026-12-07", { dateFormat: "MM/DD/YYYY" })];
+    expect(withFormattedDates(fields, { issued: "2027-01-02", other: "x" })).toEqual({
+      issued: "01/02/2027",
+      other: "x",
+    });
   });
 });
 
@@ -89,5 +97,14 @@ describe("wrapByChars", () => {
 
   it("handles empty text", () => {
     expect(wrapByChars("", 10)).toEqual([""]);
+  });
+});
+
+describe("createFieldGroup", () => {
+  it("picks an unused key and a spacing that fits the font", async () => {
+    const { createFieldGroup } = await import("./factory");
+    expect(createFieldGroup([], 12)).toEqual({ key: "rows", rowSpacing: 22, previewRows: 3 });
+    expect(createFieldGroup(["rows", "rows2"], 12).key).toBe("rows3");
+    expect(createFieldGroup([], 4).rowSpacing).toBe(10);
   });
 });

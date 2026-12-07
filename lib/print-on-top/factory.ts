@@ -1,4 +1,4 @@
-import { LayoutConfig, PageSize, TextField } from "./types";
+import { FieldGroup, LayoutConfig, PageSize, TextField } from "./types";
 import { inchesToPoints } from "./units";
 
 function id(): string {
@@ -27,6 +27,13 @@ export function createEmptyLayout(name = "Untitled Layout"): LayoutConfig {
     version: 1,
     updatedAt: new Date().toISOString(),
   };
+}
+
+/** A new group with a key not in `takenKeys` ("rows", "rows2", …) and spacing that fits the font. */
+export function createFieldGroup(takenKeys: string[], fontSize: number): FieldGroup {
+  let key = "rows";
+  for (let n = 2; takenKeys.includes(key); n += 1) key = `rows${n}`;
+  return { key, rowSpacing: Math.max(10, Math.round(fontSize * 1.8)), previewRows: 3 };
 }
 
 let fieldCounter = 0;
