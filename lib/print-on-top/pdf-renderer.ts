@@ -1,5 +1,6 @@
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from "pdf-lib";
 import { FieldPosition, LayoutConfig, LayoutValues, StandardFontFamily } from "./types";
+import { hasPlaceholders, resolveFieldText, sampleValues, wrapByChars } from "./field-text";
 import { fieldToDrawParams } from "./coordinates";
 
 const STANDARD_FONT_MAP: Record<StandardFontFamily, StandardFonts> = {
@@ -56,9 +57,10 @@ function drawField(
 ) {
   if (!field.enabled || value === "") return;
 
-  const lines = field.maxWidth
-    ? wrapText(value, font, field.fontSize, field.maxWidth)
-    : [value];
+  // Break at the character limit first, then keep each line within the width if one is set.
+  const byChars = wrapByChars(value, field.maxChars);
+  const maxWidth = field.maxWidth;
+  const lines = maxWidth ? byChars.flatMap((line) => wrapText(line, font, field.fontSize, maxWidth)) : byChars;
 
   const lineHeight = font.heightAtSize(field.fontSize, { descender: true });
   const maxLines = field.maxHeight
@@ -119,8 +121,7 @@ export async function renderLayoutToPdf(
 
   for (const field of layout.fields) {
     const font = await getFont(field.fontFamily);
-    const value = values[field.name] ?? field.sampleValue;
-    drawField(page, font, layout.page.heightPt, field, value);
+    drawField(page, font, layout.page.heightPt, field, resolveFieldText(field, values));
   }
 
   return pdfDoc.save();
@@ -128,11 +129,7 @@ export async function renderLayoutToPdf(
 
 /** Convenience helper for the editor's "Preview" action: renders with each field's own sample value. */
 export function renderLayoutPreview(layout: LayoutConfig): Promise<Uint8Array> {
-  const values: LayoutValues = {};
-  for (const field of layout.fields) {
-    values[field.name] = field.sampleValue;
-  }
-  return renderLayoutToPdf(layout, values);
+  return renderLayoutToPdf(layout, sampleValues(layout.fields));
 }
 
 function roundTo2(value: number): number {
@@ -149,13 +146,14 @@ export async function computeFieldPositions(layout: LayoutConfig): Promise<Field
   const pdfDoc = await PDFDocument.create();
   const getFont = createFontLoader(pdfDoc);
   const positions: FieldPosition[] = [];
+  const samples = sampleValues(layout.fields);
 
   for (const field of layout.fields) {
     if (!field.enabled) continue;
-    const text = field.sampleValue || field.label;
+    const text = resolveFieldText(field, samples) || field.label;
     const font = await getFont(field.fontFamily);
     const { x, y } = fieldToDrawParams(
-      text,
+      wrapByChars(text, field.maxChars)[0],
       field.x,
       field.y,
       field.fontSize,
@@ -164,7 +162,11 @@ export async function computeFieldPositions(layout: LayoutConfig): Promise<Field
       font,
       field.maxWidth
     );
-    positions.push({ dataKey: field.name, text, x: roundTo2(x), y: roundTo2(y) });
+    const position: FieldPosition = { dataKey: field.name, text, x: roundTo2(x), y: roundTo2(y) };
+    if (field.maxChars) position.maxChars = field.maxChars;
+    if (field.dateFormat) position.dateFormat = field.dateFormat;
+    else if (hasPlaceholders(field.sampleValue)) position.template = field.sampleValue;
+    positions.push(position);
   }
 
   return positions;

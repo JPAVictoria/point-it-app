@@ -84,3 +84,47 @@ describe("computeFieldPositions", () => {
     expect(positions[0].y).toBeGreaterThan(layout.page.heightPt - 100 - 12);
   });
 });
+
+describe("computeFieldPositions with dates and templates", () => {
+  it("exports formatted dates and filled templates, with the pattern or template alongside", async () => {
+    const layout = createEmptyLayout("Test");
+    const po = createTextField(10, 10);
+    po.name = "poNumber";
+    po.sampleValue = "PO-77";
+    const poLine = createTextField(10, 40);
+    poLine.name = "poLine";
+    poLine.sampleValue = "PO Number: ${poNumber}";
+    const issued = createTextField(10, 70);
+    issued.name = "issued";
+    issued.sampleValue = "2026-12-07";
+    issued.dateFormat = "MMMM/DD/YY";
+    layout.fields = [po, poLine, issued];
+
+    const [a, b, c] = await computeFieldPositions(layout);
+
+    expect(a).toMatchObject({ dataKey: "poNumber", text: "PO-77" });
+    expect(a).not.toHaveProperty("template");
+    expect(a).not.toHaveProperty("dateFormat");
+    expect(b).toMatchObject({ dataKey: "poLine", text: "PO Number: PO-77", template: "PO Number: ${poNumber}" });
+    expect(c).toMatchObject({ dataKey: "issued", text: "December/07/26", dateFormat: "MMMM/DD/YY" });
+  });
+});
+
+describe("max characters per line", () => {
+  it("draws one more line of text when the limit forces a wrap, and exports the limit", async () => {
+    const layout = createEmptyLayout("Test");
+    const f = createTextField(50, 50);
+    f.name = "address";
+    f.sampleValue = "A. SINGER COMPOUND SAN ISIDRO TAYTAY RIZAL";
+    layout.fields = [f];
+
+    const single = await renderLayoutToPdf(layout, {});
+    f.maxChars = 30;
+    const wrapped = await renderLayoutToPdf(layout, {});
+    expect(Buffer.from(single).equals(Buffer.from(wrapped))).toBe(false);
+
+    const [position] = await computeFieldPositions(layout);
+    expect(position).toMatchObject({ dataKey: "address", maxChars: 30 });
+    expect(position.text).toBe("A. SINGER COMPOUND SAN ISIDRO TAYTAY RIZAL");
+  });
+});

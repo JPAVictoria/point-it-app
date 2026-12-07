@@ -92,3 +92,29 @@ describe("small parsers", () => {
     expect(() => parseAuthorName("x".repeat(61))).toThrow();
   });
 });
+
+describe("date format", () => {
+  it("keeps a field's date format and treats a blank one as none", () => {
+    const content = validContent();
+    content.fields[0] = { ...content.fields[0], dateFormat: "MMMM/DD/YY" };
+    expect(parseLayoutContent(content, LAYOUT_ID).fields[0].dateFormat).toBe("MMMM/DD/YY");
+    content.fields[0] = { ...content.fields[0], dateFormat: "" };
+    expect(parseLayoutContent(content, LAYOUT_ID).fields[0].dateFormat).toBeUndefined();
+  });
+
+  it("rejects an oversized date format", () => {
+    const content = validContent();
+    content.fields[0] = { ...content.fields[0], dateFormat: "Y".repeat(51) };
+    expect(() => parseLayoutContent(content, LAYOUT_ID)).toThrow(LayoutValidationError);
+  });
+});
+
+describe("max characters", () => {
+  it("keeps a whole-number limit and rejects fractions", () => {
+    const content = validContent();
+    content.fields[0] = { ...content.fields[0], maxChars: 30 };
+    expect(parseLayoutContent(content, LAYOUT_ID).fields[0].maxChars).toBe(30);
+    content.fields[0] = { ...content.fields[0], maxChars: 2.5 };
+    expect(() => parseLayoutContent(content, LAYOUT_ID)).toThrow(LayoutValidationError);
+  });
+});

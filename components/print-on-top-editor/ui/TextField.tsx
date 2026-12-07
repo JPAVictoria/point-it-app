@@ -8,9 +8,11 @@ interface TextFieldProps {
   placeholder?: string;
   mono?: boolean;
   autoFocus?: boolean;
+  /** Native input type; "date" gives the browser's date picker (value is "YYYY-MM-DD"). */
+  type?: "text" | "date";
 }
 
-export function TextField({ label, value, onChange, placeholder, mono, autoFocus }: TextFieldProps) {
+export function TextField({ label, value, onChange, placeholder, mono, autoFocus, type = "text" }: TextFieldProps) {
   const id = useId();
   return (
     <div className="flex flex-col gap-1.5">
@@ -19,7 +21,7 @@ export function TextField({ label, value, onChange, placeholder, mono, autoFocus
       </label>
       <input
         id={id}
-        type="text"
+        type={type}
         autoComplete="off"
         spellCheck={false}
         autoFocus={autoFocus}

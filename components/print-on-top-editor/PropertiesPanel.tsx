@@ -6,6 +6,14 @@ import {
   TextField as TextFieldModel,
 } from "@/lib/print-on-top/types";
 import { fromPoints, roundForUnit, toPoints } from "@/lib/print-on-top/units";
+import {
+  DATE_FORMAT_PRESETS,
+  DEFAULT_DATE_FORMAT,
+  formatDate,
+  isIsoDate,
+  todayIso,
+} from "@/lib/print-on-top/date-format";
+import { displayText, resolveFieldText, sampleValues } from "@/lib/print-on-top/field-text";
 import { STANDARD_FONT_FAMILIES } from "@/lib/print-on-top/pdf-renderer";
 import { Button } from "./ui/Button";
 import { Icon } from "./ui/Icon";
@@ -39,6 +47,8 @@ const FONT_OPTIONS = STANDARD_FONT_FAMILIES.map((f) => ({
   group: f.startsWith("Times") ? "Times" : f.startsWith("Courier") ? "Courier" : "Helvetica",
 }));
 
+const CUSTOM_FORMAT = "__custom__";
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="flex flex-col gap-3 border-b border-zinc-100 px-4 py-4 last:border-b-0">
@@ -70,11 +80,28 @@ function FieldForm({
   onDelete: () => void;
 }) {
   const [draft, setDraft] = useState(field);
+  /** The format dropdown shows "Custom" once chosen, or when the saved pattern isn't a preset. */
+  const [customFormat, setCustomFormat] = useState(
+    () => field.dateFormat !== undefined && !DATE_FORMAT_PRESETS.includes(field.dateFormat)
+  );
   const dirty = isDirty(draft, field);
   const lengthStep = unit === "pt" ? 1 : 0.05;
 
   function update(patch: Partial<TextFieldModel>) {
     setDraft((d) => ({ ...d, ...patch }));
+  }
+
+  function setIsDate(isDate: boolean) {
+    if (isDate) {
+      update({
+        dateFormat: draft.dateFormat ?? DEFAULT_DATE_FORMAT,
+        sampleValue: isIsoDate(draft.sampleValue) ? draft.sampleValue : todayIso(),
+      });
+    } else {
+      // Keep the text that was showing instead of leaving a bare ISO date behind.
+      update({ dateFormat: undefined, sampleValue: resolveFieldText(draft) });
+      setCustomFormat(false);
+    }
   }
 
   function handleSubmit(e: FormEvent) {
@@ -87,7 +114,61 @@ function FieldForm({
     <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-y-auto">
         <Section title="Content">
-          <TextField label="Text" value={draft.sampleValue} onChange={(sampleValue) => update({ sampleValue })} />
+          {draft.dateFormat !== undefined ? (
+            <>
+              <TextField
+                label="Date"
+                type="date"
+                value={isIsoDate(draft.sampleValue) ? draft.sampleValue : ""}
+                onChange={(sampleValue) => update({ sampleValue })}
+              />
+              <SelectField
+                label="Date format"
+                value={customFormat ? CUSTOM_FORMAT : draft.dateFormat}
+                options={[
+                  ...DATE_FORMAT_PRESETS.map((pattern) => ({
+                    value: pattern,
+                    label: pattern,
+                    hint: formatDate(isIsoDate(draft.sampleValue) ? draft.sampleValue : todayIso(), pattern) ?? "",
+                  })),
+                  { value: CUSTOM_FORMAT, label: "Custom pattern…" },
+                ]}
+                onChange={(value) => {
+                  if (value === CUSTOM_FORMAT) setCustomFormat(true);
+                  else {
+                    setCustomFormat(false);
+                    update({ dateFormat: value });
+                  }
+                }}
+              />
+              {customFormat ? (
+                <TextField
+                  label="Pattern"
+                  mono
+                  value={draft.dateFormat}
+                  placeholder="MMMM/DD/YY"
+                  onChange={(dateFormat) => update({ dateFormat })}
+                />
+              ) : null}
+              <p className="text-[11px] leading-snug text-zinc-400">
+                Shows as <span className="font-medium text-zinc-600">{resolveFieldText(draft) || "—"}</span>. Tokens:
+                YYYY YY · MMMM MMM MM M · DD D · dddd ddd · [literal text]
+              </p>
+            </>
+          ) : (
+            <>
+              <TextField label="Text" value={draft.sampleValue} onChange={(sampleValue) => update({ sampleValue })} />
+              <p className="text-[11px] leading-snug text-zinc-400">
+                {"Insert data with ${dataKey}, e.g. PO Number: ${poNumber}. In the preview it shows the sample text of the field with that data key."}
+              </p>
+            </>
+          )}
+          <Switch
+            label="Date field"
+            description="Format the text as a date"
+            checked={draft.dateFormat !== undefined}
+            onChange={setIsDate}
+          />
           <div className="grid grid-cols-2 gap-2">
             <TextField label="Data key" mono value={draft.name} onChange={(name) => update({ name })} />
             <TextField label="Label" value={draft.label} onChange={(label) => update({ label })} />
@@ -160,8 +241,18 @@ function FieldForm({
               onChange={(v) => update({ maxHeight: v > 0 ? toPoints(v, unit) : undefined })}
             />
           </div>
+          <NumberField
+            label="Max characters per line"
+            suffix="chars"
+            value={draft.maxChars ?? 0}
+            step={1}
+            min={0}
+            max={1000}
+            onChange={(v) => update({ maxChars: v >= 1 ? Math.round(v) : undefined })}
+          />
           <p className="text-[11px] leading-snug text-zinc-400">
-            0 means unconstrained. Max width wraps words; max height caps the wrapped lines.
+            0 means unconstrained. Max characters moves text to the next line once a line reaches that many
+            characters. Max width wraps words; max height caps the wrapped lines.
           </p>
         </Section>
 
@@ -200,6 +291,7 @@ export function PropertiesPanel({
   onChange,
   onDelete,
 }: PropertiesPanelProps) {
+  const samples = sampleValues(fields);
   return (
     <aside className="flex w-80 shrink-0 flex-col border-l border-zinc-200 bg-white">
       <div className="flex items-center justify-between px-4 pt-4 pb-2">
@@ -229,7 +321,7 @@ export function PropertiesPanel({
                 >
                   <Icon name="text" size={13} className="text-zinc-400" />
                   <span className="flex-1 truncate text-[13px] text-zinc-800">
-                    {f.sampleValue || f.label}
+                    {displayText(f, samples)}
                   </span>
                   <span className="max-w-24 truncate font-mono text-[10px] text-zinc-400">{f.name}</span>
                 </button>

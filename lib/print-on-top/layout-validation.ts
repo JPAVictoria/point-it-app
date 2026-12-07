@@ -26,6 +26,7 @@ export const MAX_NAME_LENGTH = 80;
 export const MAX_AUTHOR_NAME_LENGTH = 60;
 export const MAX_FIELDS = 300;
 const MAX_TEXT_LENGTH = 2000;
+const MAX_DATE_FORMAT_LENGTH = 50;
 /** Generous upper bound for any length in points (~70 in). */
 const MAX_PT = 5000;
 
@@ -68,6 +69,17 @@ function str(value: unknown, path: string, maxLength: number): string {
   if (typeof value !== "string") fail(path, "must be a string");
   if (value.length > maxLength) fail(path, `must be at most ${maxLength} characters`);
   return value;
+}
+
+function optionalInt(value: unknown, path: string, min: number, max: number): number | undefined {
+  const n = optionalNum(value, path, min, max);
+  if (n !== undefined && !Number.isInteger(n)) fail(path, "must be a whole number");
+  return n;
+}
+
+function optionalStr(value: unknown, path: string, maxLength: number): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  return str(value, path, maxLength);
 }
 
 function oneOf<T extends string>(value: unknown, path: string, allowed: readonly T[]): T {
@@ -127,7 +139,9 @@ function parseField(value: unknown, index: number): TextField {
     alignment: oneOf(v.alignment, `${path}.alignment`, ALIGNMENTS),
     maxWidth: optionalNum(v.maxWidth, `${path}.maxWidth`, 0, MAX_PT),
     maxHeight: optionalNum(v.maxHeight, `${path}.maxHeight`, 0, MAX_PT),
+    maxChars: optionalInt(v.maxChars, `${path}.maxChars`, 1, 1000),
     enabled: v.enabled,
+    dateFormat: optionalStr(v.dateFormat, `${path}.dateFormat`, MAX_DATE_FORMAT_LENGTH),
   };
 }
 

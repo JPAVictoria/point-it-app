@@ -58,6 +58,9 @@ function ExportSection({ layout }: { layout: LayoutConfig }) {
       <p className="mb-3 text-xs leading-relaxed text-zinc-500">
         Each field&apos;s text with x / y in PDF points (bottom-left origin, baseline) — the values{" "}
         <code className="font-mono text-[11px] text-zinc-700">page.drawText</code> expects.
+        Date fields also include their <code className="font-mono text-[11px] text-zinc-700">dateFormat</code>, and
+        text with <code className="font-mono text-[11px] text-zinc-700">{"${key}"}</code> placeholders includes its{" "}
+        <code className="font-mono text-[11px] text-zinc-700">template</code>.
       </p>
       <div className="overflow-hidden rounded-lg border border-zinc-200">
         <pre className="max-h-80 overflow-auto bg-zinc-50 px-3 py-2.5 font-mono text-[11px] leading-relaxed text-zinc-700">

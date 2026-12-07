@@ -55,7 +55,14 @@ export interface TextField {
   maxWidth?: number;
   /** Optional max height in points, enabling line wrapping within the box. */
   maxHeight?: number;
+  /** Optional max characters per line; longer text continues on the next line. */
+  maxChars?: number;
   enabled: boolean;
+  /**
+   * Present on date fields: a pattern like "MM/DD/YYYY" or "MMMM/DD/YY" (see
+   * `date-format.ts`). `sampleValue` then holds an ISO date, "YYYY-MM-DD".
+   */
+  dateFormat?: string;
 }
 
 export interface BackgroundImage {
@@ -127,4 +134,10 @@ export interface FieldPosition {
   text: string;
   x: number;
   y: number;
+  /** Date fields only: the pattern the text was formatted with. */
+  dateFormat?: string;
+  /** Only when set on the field: the max characters per line the text wraps at. */
+  maxChars?: number;
+  /** Fields whose text contains `${dataKey}` placeholders only: the unfilled text. */
+  template?: string;
 }

@@ -1,6 +1,7 @@
 import Image from "next/image";
 import { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, RefObject, useEffect, useRef, useState } from "react";
 import { ImageFrame, LayoutConfig, TextField } from "@/lib/print-on-top/types";
+import { displayText, sampleValues, wrapByChars } from "@/lib/print-on-top/field-text";
 import { AlignMode, alignDeltas, Box, boxesIntersect, Guides, snapBox, unionBox } from "@/lib/print-on-top/snapping";
 import { fromPoints, roundForUnit } from "@/lib/print-on-top/units";
 import { resolveImageFrame } from "@/lib/print-on-top/image-frame";
@@ -115,6 +116,7 @@ export function Canvas({
 
   const soleSelectedField =
     selectedFieldIds.length === 1 ? (layout.fields.find((f) => f.id === selectedFieldIds[0]) ?? null) : null;
+  const samples = sampleValues(layout.fields);
   const imageLocked = layout.background?.locked === true;
   const imageFrame = layout.background ? resolveImageFrame(widthPt, heightPt, layout.background) : null;
   const frameStyle = imageFrame
@@ -419,6 +421,7 @@ export function Canvas({
                   <FieldBox
                     key={field.id}
                     field={field}
+                    text={wrapByChars(displayText(field, samples), field.maxChars).join("\n")}
                     scale={zoom}
                     selected={selectedFieldIds.includes(field.id)}
                     onPointerDown={(e) => handleFieldPointerDown(e, field)}

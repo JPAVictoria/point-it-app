@@ -3,6 +3,8 @@ import { TextField } from "@/lib/print-on-top/types";
 
 interface FieldBoxProps {
   field: TextField;
+  /** What to draw: the field's resolved text (date formatted, placeholders filled). */
+  text: string;
   scale: number;
   selected: boolean;
   /** Selection and drag are handled by the canvas so a whole group can move together. */
@@ -29,7 +31,7 @@ export function cssFontStyle(fontFamily: string): string {
   return fontFamily.includes("Oblique") || fontFamily.includes("Italic") ? "italic" : "normal";
 }
 
-export function FieldBox({ field, scale, selected, onPointerDown }: FieldBoxProps) {
+export function FieldBox({ field, text, scale, selected, onPointerDown }: FieldBoxProps) {
   if (!field.enabled) return null;
 
   return (
@@ -62,7 +64,7 @@ export function FieldBox({ field, scale, selected, onPointerDown }: FieldBoxProp
           : "outline-1 outline-transparent hover:outline-blue-400/60 hover:outline-dashed"
       }`}
     >
-      {field.sampleValue || field.label}
+      {text}
     </div>
   );
 }
