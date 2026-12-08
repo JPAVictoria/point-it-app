@@ -9,6 +9,9 @@ interface FieldBoxProps {
   selected: boolean;
   /** Selection and drag are handled by the canvas so a whole group can move together. */
   onPointerDown?: (e: ReactPointerEvent<HTMLDivElement>) => void;
+  /** Part of an editor group (moves and selects with the others); shown with a faint dashed outline. */
+  grouped?: boolean;
+  onDoubleClick?: () => void;
   /** A dimmed demo copy of a repeating field: not clickable and invisible to selection and snapping. */
   ghost?: boolean;
 }
@@ -33,7 +36,7 @@ export function cssFontStyle(fontFamily: string): string {
   return fontFamily.includes("Oblique") || fontFamily.includes("Italic") ? "italic" : "normal";
 }
 
-export function FieldBox({ field, text, scale, selected, onPointerDown, ghost }: FieldBoxProps) {
+export function FieldBox({ field, text, scale, selected, onPointerDown, ghost, grouped, onDoubleClick }: FieldBoxProps) {
   if (!field.enabled) return null;
 
   return (
@@ -43,6 +46,7 @@ export function FieldBox({ field, text, scale, selected, onPointerDown, ghost }:
       aria-hidden={ghost || undefined}
       data-field-id={ghost ? undefined : field.id}
       onPointerDown={onPointerDown}
+      onDoubleClick={onDoubleClick}
       onClick={ghost ? undefined : (e) => e.stopPropagation()}
       style={{
         position: "absolute",
@@ -68,7 +72,9 @@ export function FieldBox({ field, text, scale, selected, onPointerDown, ghost }:
           ? ""
           : selected
           ? "bg-blue-500/8 outline-[1.5px] outline-blue-500 outline-solid"
-          : "outline-1 outline-transparent hover:outline-blue-400/60 hover:outline-dashed"
+          : grouped
+            ? "outline-1 outline-sky-300/80 outline-dashed hover:outline-blue-400/80"
+            : "outline-1 outline-transparent hover:outline-blue-400/60 hover:outline-dashed"
       }`}
     >
       {field.lineSpacing ? (

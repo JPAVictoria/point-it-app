@@ -19,6 +19,9 @@ export const SHORTCUTS: { group: string; items: { label: string; keys: ShortcutK
     items: [
       { label: "Add text", keys: [["T"]] },
       { label: "Select several fields", keys: [["Drag on page"], ["shift", "Click"]] },
+      { label: "Group selected fields", keys: [["mod", "G"]] },
+      { label: "Ungroup", keys: [["mod", "shift", "G"]] },
+      { label: "Edit one field of a group", keys: [["Double-click"]] },
       { label: "Select all fields", keys: [["mod", "A"]] },
       { label: "Move without snapping", keys: [["alt", "Drag"]] },
       { label: "Duplicate field", keys: [["mod", "D"]] },
@@ -36,6 +39,8 @@ export const SHORTCUTS: { group: string; items: { label: string; keys: ShortcutK
       { label: "Adjust image", keys: [["Click image"]] },
       { label: "Free resize from a corner", keys: [["shift", "Drag"]] },
       { label: "Delete image (while selected)", keys: [["Delete"], ["Backspace"]] },
+      { label: "Undo a move or resize while adjusting", keys: [["mod", "Z"]] },
+      { label: "Redo while adjusting", keys: [["mod", "shift", "Z"], ["mod", "Y"]] },
       { label: "Finish adjusting", keys: [["Enter"]] },
       { label: "Cancel adjusting", keys: [["Esc"]] },
     ],

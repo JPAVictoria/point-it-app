@@ -108,3 +108,34 @@ describe("createFieldGroup", () => {
     expect(createFieldGroup([], 4).rowSpacing).toBe(10);
   });
 });
+
+describe("number fields", () => {
+  it("formats the sample and supplied values, and falls back to the raw text", () => {
+    const f = field("total", "1000.12", { numberFormat: { kind: "php" } });
+    expect(resolveFieldText(f, sampleValues([f]))).toBe("PHP 1,000.12");
+    expect(resolveFieldText(f, { total: "2500" })).toBe("PHP 2,500.00");
+    expect(resolveFieldText({ ...f, sampleValue: "n/a" }, sampleValues([{ ...f, sampleValue: "n/a" }]))).toBe("n/a");
+  });
+
+  it("goes into a template formatted, and a date format wins if both are set", () => {
+    const f = field("total", "1000.12", { numberFormat: { kind: "currency" }, template: "Total: ${total}" });
+    expect(resolveFieldText(f, sampleValues([f]))).toBe("Total: $1,000.12");
+    const other = field("x", "2026-12-07", { dateFormat: "MM/DD/YYYY", numberFormat: { kind: "number" } });
+    expect(resolveFieldText(other, sampleValues([other]))).toBe("12/07/2026");
+  });
+
+  it("withFormattedDates also formats supplied numbers for other fields' templates", () => {
+    const fields = [field("total", "0", { numberFormat: { kind: "currencyRounded" } })];
+    expect(withFormattedDates(fields, { total: "1999.6" })).toEqual({ total: "$2,000" });
+  });
+});
+
+describe("two fields sharing a data key", () => {
+  it("each still shows its own sample, so a format change on one is visible", () => {
+    const a = field("field1", "600", { numberFormat: { kind: "number" } });
+    const b = field("field1", "Hello");
+    const samples = sampleValues([a, b]);
+    expect(displayText(a, samples)).toBe("600.00");
+    expect(displayText(b, samples)).toBe("Hello");
+  });
+});

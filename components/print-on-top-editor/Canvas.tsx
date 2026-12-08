@@ -2,6 +2,8 @@ import Image from "next/image";
 import { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, RefObject, useEffect, useRef, useState } from "react";
 import { ImageFrame, LayoutConfig, TextField } from "@/lib/print-on-top/types";
 import { displayText, sampleValues, wrapByChars } from "@/lib/print-on-top/field-text";
+import { expandLinked, linkedIds } from "@/lib/print-on-top/linking";
+import { canvasFollowOffset } from "@/lib/print-on-top/follow";
 import { AlignMode, alignDeltas, Box, boxesIntersect, Guides, snapBox, unionBox } from "@/lib/print-on-top/snapping";
 import { fromPoints, roundForUnit } from "@/lib/print-on-top/units";
 import { resolveImageFrame } from "@/lib/print-on-top/image-frame";
@@ -30,6 +32,12 @@ interface CanvasProps {
   onImageEditDone: () => void;
   /** Saves the adjustment and locks the image in one step. */
   onImageLock: () => void;
+  /** Called once per move or resize of the image, just before it changes, to record an undo step. */
+  onImageDragStart: () => void;
+  canUndoImage: boolean;
+  canRedoImage: boolean;
+  onImageUndo: () => void;
+  onImageRedo: () => void;
   onImageDelete: () => void;
   onFieldDragStart: () => void;
   /** New absolute positions (points) for the fields being dragged. */
@@ -41,6 +49,10 @@ interface CanvasProps {
   onRepeatDown: () => void;
   /** Takes the selected fields out of their repeating group. */
   onStopRepeating: () => void;
+  /** Groups the selected fields so they select and move together, like Canva. */
+  onGroup: () => void;
+  /** Splits the selected fields out of their editor group. */
+  onUngroup: () => void;
 }
 
 /** How close (screen px) a dragged field must get to a guide before it snaps. */
@@ -95,6 +107,11 @@ export function Canvas({
   onImageEditCancel,
   onImageEditDone,
   onImageLock,
+  onImageDragStart,
+  canUndoImage,
+  canRedoImage,
+  onImageUndo,
+  onImageRedo,
   onImageDelete,
   onFieldDragStart,
   onFieldsMove,
@@ -102,6 +119,8 @@ export function Canvas({
   onAlign,
   onRepeatDown,
   onStopRepeating,
+  onGroup,
+  onUngroup,
 }: CanvasProps) {
   const [hoveringImage, setHoveringImage] = useState(false);
   const [guides, setGuides] = useState<Guides>({ xs: [], ys: [] });
@@ -123,6 +142,7 @@ export function Canvas({
   const soleSelectedField =
     selectedFieldIds.length === 1 ? (layout.fields.find((f) => f.id === selectedFieldIds[0]) ?? null) : null;
   const samples = sampleValues(layout.fields);
+  const anySelectedGrouped = layout.fields.some((f) => f.linkId && selectedFieldIds.includes(f.id));
   const anySelectedRepeating = layout.fields.some((f) => f.group && selectedFieldIds.includes(f.id));
   const imageLocked = layout.background?.locked === true;
   const imageFrame = layout.background ? resolveImageFrame(widthPt, heightPt, layout.background) : null;
@@ -176,18 +196,21 @@ export function Canvas({
     if (e.button !== 0) return;
     e.stopPropagation();
 
-    // Shift-click adds/removes a field from the selection without moving anything.
+    // A grouped field always brings its group with it, whether it's picked, added or removed.
+    const members = linkedIds(layout.fields, field.id);
+
+    // Shift-click adds/removes a field (or its whole group) from the selection without moving anything.
     if (e.shiftKey) {
       onSelectFields(
         selectedFieldIds.includes(field.id)
-          ? selectedFieldIds.filter((id) => id !== field.id)
-          : [...selectedFieldIds, field.id]
+          ? selectedFieldIds.filter((id) => !members.includes(id))
+          : [...selectedFieldIds, ...members.filter((id) => !selectedFieldIds.includes(id))]
       );
       return;
     }
 
     const alreadySelected = selectedFieldIds.includes(field.id);
-    const dragIds = alreadySelected ? selectedFieldIds : [field.id];
+    const dragIds = alreadySelected ? selectedFieldIds : members;
     if (!alreadySelected) onSelectFields(dragIds);
 
     const boxes = measureFieldBoxes();
@@ -251,7 +274,7 @@ export function Canvas({
       () => {
         setGuides({ xs: [], ys: [] });
         setDragReadout(null);
-        if (!drag.moved && drag.narrowOnClick) onSelectFields([drag.fieldId]);
+        if (!drag.moved && drag.narrowOnClick) onSelectFields(members);
         onFieldDragEnd();
       }
     );
@@ -286,7 +309,7 @@ export function Canvas({
         const hits = Object.entries(boxes)
           .filter(([, box]) => boxesIntersect(area, box))
           .map(([id]) => id);
-        onSelectFields([...new Set([...base, ...hits])]);
+        onSelectFields(expandLinked(layout.fields, [...base, ...hits]));
       },
       () => {
         setMarquee(null);
@@ -356,7 +379,7 @@ export function Canvas({
               lengthPt={heightPt}
               scale={zoom}
               unit={displayUnit}
-              markerPt={soleSelectedField?.y}
+              markerPt={soleSelectedField ? soleSelectedField.y + canvasFollowOffset(soleSelectedField, layout.fields) : undefined}
             />
             <div
               ref={pageRef}
@@ -443,11 +466,15 @@ export function Canvas({
                 {layout.fields.map((field) => (
                   <FieldBox
                     key={field.id}
-                    field={field}
+                    // Fields that follow a repeating group sit lower as the group's demo rows grow.
+                    field={{ ...field, y: field.y + canvasFollowOffset(field, layout.fields) }}
                     text={wrapByChars(displayText(field, samples), field.maxChars).join("\n")}
                     scale={zoom}
                     selected={selectedFieldIds.includes(field.id)}
+                    grouped={field.linkId !== undefined}
                     onPointerDown={(e) => handleFieldPointerDown(e, field)}
+                    // Like Canva: double-click a grouped field to work on just that one.
+                    onDoubleClick={() => onSelectFields([field.id])}
                   />
                 ))}
               </div>
@@ -458,6 +485,7 @@ export function Canvas({
                   scale={zoom}
                   unit={displayUnit}
                   onChange={onImageFrameChange}
+                  onDragStart={onImageDragStart}
                 />
               ) : null}
 
@@ -506,6 +534,13 @@ export function Canvas({
             Drag to move, handles to resize
             <span className="text-[11px] text-zinc-400">Shift = free resize</span>
           </span>
+          <Button size="icon" variant="ghost" className="h-7 w-7" tooltip="Undo  ⌘Z" disabled={!canUndoImage} onClick={onImageUndo}>
+            <Icon name="undo" size={14} />
+          </Button>
+          <Button size="icon" variant="ghost" className="h-7 w-7" tooltip="Redo  ⇧⌘Z" disabled={!canRedoImage} onClick={onImageRedo}>
+            <Icon name="redo" size={14} />
+          </Button>
+          <div className="mx-1 h-4 w-px bg-zinc-200" />
           <Button size="sm" variant="ghost" onClick={() => onImageFit("contain")}>
             Fit page
           </Button>
@@ -541,6 +576,16 @@ export function Canvas({
               </Button>
             </span>
           ))}
+          <span className="mx-1 h-4 w-px bg-zinc-200" />
+          <Button size="sm" variant="ghost" tooltip="Move and select these together  ⌘G" onClick={onGroup}>
+            <Icon name="group" size={14} />
+            Group
+          </Button>
+          {anySelectedGrouped ? (
+            <Button size="sm" variant="ghost" tooltip="⇧⌘G" onClick={onUngroup}>
+              Ungroup
+            </Button>
+          ) : null}
           <span className="mx-1 h-4 w-px bg-zinc-200" />
           <Button size="sm" variant="ghost" tooltip="Show these fields on every row" onClick={onRepeatDown}>
             <Icon name="repeatDown" size={14} />

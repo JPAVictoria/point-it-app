@@ -29,6 +29,29 @@ export function createEmptyLayout(name = "Untitled Layout"): LayoutConfig {
   };
 }
 
+/** Identifies a set of fields grouped together in the editor. */
+export function createLinkId(): string {
+  return id();
+}
+
+/**
+ * Copies fields for duplicate and paste. Fields that were grouped together stay
+ * grouped with each other, but the copies get their own group so they don't join the originals.
+ */
+export function duplicateTextFields(fields: TextField[], offsetPt = 10, takenNames: string[] = []): TextField[] {
+  const newLinkIds = new Map<string, string>();
+  const taken = [...takenNames];
+  return fields.map((field) => {
+    const copy = duplicateTextField(field, offsetPt, taken);
+    taken.push(copy.name);
+    if (field.linkId) {
+      if (!newLinkIds.has(field.linkId)) newLinkIds.set(field.linkId, id());
+      copy.linkId = newLinkIds.get(field.linkId);
+    }
+    return copy;
+  });
+}
+
 /** A new group with a key not in `takenKeys` ("rows", "rows2", …) and spacing that fits the font. */
 export function createFieldGroup(takenKeys: string[], fontSize: number): FieldGroup {
   let key = "rows";
@@ -38,13 +61,37 @@ export function createFieldGroup(takenKeys: string[], fontSize: number): FieldGr
 
 let fieldCounter = 0;
 
-/** Copies a field with a fresh id, offset so the copy is visible next to the original. */
-export function duplicateTextField(field: TextField, offsetPt = 10): TextField {
-  return { ...field, id: id(), name: `${field.name}_copy`, x: field.x + offsetPt, y: field.y + offsetPt };
+/** `base`, or `base2`, `base3`, … when it's already in `taken`. */
+export function uniqueName(base: string, taken: string[]): string {
+  if (!taken.includes(base)) return base;
+  let n = 2;
+  while (taken.includes(`${base}${n}`)) n += 1;
+  return `${base}${n}`;
 }
 
-export function createTextField(x: number, y: number): TextField {
+/**
+ * Copies a field with a fresh id, offset so the copy is visible next to the original.
+ * The copy's data key is made different from every name in `takenNames`, so two
+ * fields don't end up sharing a data key by accident.
+ */
+export function duplicateTextField(field: TextField, offsetPt = 10, takenNames: string[] = []): TextField {
+  return {
+    ...field,
+    id: id(),
+    name: uniqueName(`${field.name}_copy`, takenNames),
+    x: field.x + offsetPt,
+    y: field.y + offsetPt,
+  };
+}
+
+/**
+ * A new text field. Its default name is the next "fieldN" that isn't in
+ * `takenNames`; the counter restarts on every page load, so without this a new
+ * field would reuse the name of an existing one.
+ */
+export function createTextField(x: number, y: number, takenNames: string[] = []): TextField {
   fieldCounter += 1;
+  while (takenNames.includes(`field${fieldCounter}`)) fieldCounter += 1;
   return {
     id: id(),
     name: `field${fieldCounter}`,

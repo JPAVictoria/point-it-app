@@ -16,12 +16,21 @@ import {
   todayIso,
 } from "@/lib/print-on-top/date-format";
 import { displayText, resolveFieldText, sampleValues } from "@/lib/print-on-top/field-text";
+import {
+  KINDS_WITH_SYMBOL,
+  MAX_DECIMALS,
+  NUMBER_FORMAT_KINDS,
+  NUMBER_FORMAT_LABELS,
+  NumberFormatKind,
+  formatNumber,
+} from "@/lib/print-on-top/number-format";
+import { visibleRows } from "@/lib/print-on-top/follow";
 import { STANDARD_FONT_FAMILIES } from "@/lib/print-on-top/pdf-renderer";
 import { Button } from "./ui/Button";
 import { Icon } from "./ui/Icon";
 import { NumberField } from "./ui/NumberField";
 import { SegmentedControl } from "./ui/SegmentedControl";
-import { SelectField } from "./ui/SelectField";
+import { SelectField, SelectOption } from "./ui/SelectField";
 import { Switch } from "./ui/Switch";
 import { TextField } from "./ui/TextField";
 
@@ -50,6 +59,44 @@ const FONT_OPTIONS = STANDARD_FONT_FAMILIES.map((f) => ({
 }));
 
 const CUSTOM_FORMAT = "__custom__";
+const FORMAT_NONE = "none";
+const FORMAT_DATE = "date";
+const FOLLOW_NONE = "__stay__";
+
+/** A sample for each kind in the Format menu, e.g. "1,000.12" next to Number. */
+function numberExample(kind: NumberFormatKind): string {
+  return formatNumber(kind === "percent" ? "0.1012" : "1000.12", { kind }) ?? "";
+}
+
+const KIND_GROUP: Record<NumberFormatKind, string> = {
+  number: "Numbers",
+  percent: "Numbers",
+  scientific: "Numbers",
+  accounting: "Currency",
+  financial: "Currency",
+  currency: "Currency",
+  currencyRounded: "Currency",
+  php: "Peso and dollar",
+  usd: "Peso and dollar",
+};
+
+/** The Format menu: Automatic, number and currency kinds, then Date, in the same order as a spreadsheet's. */
+const FORMAT_OPTIONS: SelectOption[] = [
+  { value: FORMAT_NONE, label: "Automatic", group: "General" },
+  ...NUMBER_FORMAT_KINDS.filter((k) => KIND_GROUP[k] !== "Peso and dollar").map((kind) => ({
+    value: kind,
+    label: NUMBER_FORMAT_LABELS[kind],
+    hint: numberExample(kind),
+    group: KIND_GROUP[kind],
+  })),
+  { value: FORMAT_DATE, label: "Date", hint: "12/07/2026", group: "Date" },
+  ...NUMBER_FORMAT_KINDS.filter((k) => KIND_GROUP[k] === "Peso and dollar").map((kind) => ({
+    value: kind,
+    label: NUMBER_FORMAT_LABELS[kind],
+    hint: numberExample(kind),
+    group: "Peso and dollar",
+  })),
+];
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -73,6 +120,7 @@ function isDirty(draft: TextFieldModel, field: TextFieldModel): boolean {
 function FieldForm({
   field,
   groupKeys,
+  groups,
   unit,
   onChange,
   onDelete,
@@ -80,6 +128,8 @@ function FieldForm({
   field: TextFieldModel;
   /** Keys of every repeating group in the layout, including this field's own. */
   groupKeys: string[];
+  /** One entry per repeating group, for fields that should follow one. */
+  groups: FieldGroup[];
   unit: LengthUnit;
   onChange: (patch: Partial<TextFieldModel>) => void;
   onDelete: () => void;
@@ -110,17 +160,31 @@ function FieldForm({
     if (draft.group) update({ group: { ...draft.group, ...patch } });
   }
 
-  function setIsDate(isDate: boolean) {
-    if (isDate) {
+  /** The value as it prints, without any template, so switching a format off keeps the text that was showing. */
+  const shownValue = () => resolveFieldText({ ...draft, template: undefined });
+
+  function setFormat(value: string) {
+    setCustomFormat(false);
+    if (value === FORMAT_DATE) {
       update({
         dateFormat: draft.dateFormat ?? DEFAULT_DATE_FORMAT,
+        numberFormat: undefined,
         sampleValue: isIsoDate(draft.sampleValue) ? draft.sampleValue : todayIso(),
       });
+    } else if (value === FORMAT_NONE) {
+      update({ dateFormat: undefined, numberFormat: undefined, sampleValue: shownValue() });
     } else {
-      // Keep the text that was showing instead of leaving a bare ISO date behind.
-      update({ dateFormat: undefined, sampleValue: resolveFieldText(draft) });
-      setCustomFormat(false);
+      const wasDate = draft.dateFormat !== undefined;
+      update({
+        dateFormat: undefined,
+        numberFormat: { ...draft.numberFormat, kind: value as NumberFormatKind },
+        sampleValue: wasDate ? "1000.12" : draft.sampleValue,
+      });
     }
+  }
+
+  function updateNumberFormat(patch: { decimals?: number; symbol?: string }) {
+    if (draft.numberFormat) update({ numberFormat: { ...draft.numberFormat, ...patch } });
   }
 
   function handleSubmit(e: FormEvent) {
@@ -176,11 +240,35 @@ function FieldForm({
           ) : (
             <TextField label="Text" value={draft.sampleValue} onChange={(sampleValue) => update({ sampleValue })} />
           )}
-          <Switch
-            label="Date field"
-            description="Format the text as a date"
-            checked={draft.dateFormat !== undefined}
-            onChange={setIsDate}
+          {draft.numberFormat ? (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                <NumberField
+                  label="Decimals"
+                  value={draft.numberFormat.decimals ?? (draft.numberFormat.kind === "currencyRounded" ? 0 : 2)}
+                  step={1}
+                  min={0}
+                  max={MAX_DECIMALS}
+                  onChange={(v) => updateNumberFormat({ decimals: Math.min(MAX_DECIMALS, Math.max(0, Math.round(v))) })}
+                />
+                {KINDS_WITH_SYMBOL.includes(draft.numberFormat.kind) ? (
+                  <TextField
+                    label="Symbol"
+                    value={draft.numberFormat.symbol ?? "$"}
+                    onChange={(symbol) => updateNumberFormat({ symbol: symbol === "" ? undefined : symbol })}
+                  />
+                ) : null}
+              </div>
+              <p className="text-[11px] leading-snug text-zinc-400">
+                Type a plain number like 1000.12 (for Percent, a fraction: 0.1012 prints 10.12%). Text that isn&apos;t a number prints as typed. PDF fonts can&apos;t draw some symbols (like ₱); those print as ?.
+              </p>
+            </>
+          ) : null}
+          <SelectField
+            label="Format"
+            value={draft.dateFormat !== undefined ? FORMAT_DATE : (draft.numberFormat?.kind ?? FORMAT_NONE)}
+            options={FORMAT_OPTIONS}
+            onChange={setFormat}
           />
           <div className="grid grid-cols-2 gap-2">
             <TextField label="Data key" mono value={draft.name} onChange={(name) => update({ name })} />
@@ -195,7 +283,7 @@ function FieldForm({
           />
           <p className="text-[11px] leading-snug text-zinc-400">
             {"Prints the text inside this template. Use ${" + draft.name + "} for this field's own value, or ${otherKey} for another field's."}
-            {draft.template || draft.dateFormat !== undefined ? (
+            {draft.template || draft.dateFormat !== undefined || draft.numberFormat ? (
               <>
                 {" "}Shows as <span className="font-medium text-zinc-600">{resolveFieldText(draft) || "—"}</span>
               </>
@@ -299,7 +387,7 @@ function FieldForm({
             description="For lines like order items"
             checked={draft.group !== undefined}
             onChange={(on) =>
-              update({ group: on ? createFieldGroup(groupKeys, draft.fontSize) : undefined })
+              update({ group: on ? createFieldGroup(groupKeys, draft.fontSize) : undefined, follow: undefined })
             }
           />
           {draft.group ? (
@@ -341,10 +429,44 @@ function FieldForm({
                 onChange={(v) => updateGroup({ previewRows: Math.min(50, Math.max(1, Math.round(v))) })}
               />
               <p className="text-[11px] leading-snug text-zinc-400">
-                This field is row 1; the rest step down by the row spacing. Group settings apply to every field in
+                This field is row 1; the rest step down by the row spacing. The key is where the rows come from; write
+                a path like order.orderItems if they live on an object. Group settings apply to every field in
                 &ldquo;{draft.group.key}&rdquo;. Max rows 0 means no limit; more rows than that continue on another
                 page. Preview rows are for demo only and aren&apos;t exported.
               </p>
+            </>
+          ) : groups.length > 0 ? (
+            <>
+              <SelectField
+                label="Move down with rows"
+                value={draft.follow?.key ?? FOLLOW_NONE}
+                options={[
+                  { value: FOLLOW_NONE, label: "Stay put" },
+                  ...groups.map((g) => ({ value: g.key, label: g.key, hint: `${g.rowSpacing} pt rows` })),
+                ]}
+                onChange={(key) => {
+                  const group = groups.find((g) => g.key === key);
+                  update({ follow: group ? { key: group.key, baseRows: visibleRows(group) } : undefined });
+                }}
+              />
+              {draft.follow ? (
+                <>
+                  <NumberField
+                    label="Placed for rows"
+                    suffix="rows"
+                    value={draft.follow.baseRows}
+                    step={1}
+                    min={1}
+                    max={1000}
+                    onChange={(v) => update({ follow: { ...draft.follow!, baseRows: Math.min(1000, Math.max(1, Math.round(v))) } })}
+                  />
+                  <p className="text-[11px] leading-snug text-zinc-400">
+                    For remarks or totals under the rows. It sits here when the group has this many rows; each extra row
+                    pushes it down by the row spacing, and fewer rows pull it up. It prints once, on the last page.
+                    Change the group&apos;s preview rows to see it move.
+                  </p>
+                </>
+              ) : null}
             </>
           ) : null}
         </Section>
@@ -431,6 +553,7 @@ export function PropertiesPanel({
           key={JSON.stringify(selectedField)}
           field={selectedField}
           groupKeys={fields.flatMap((f) => (f.group ? [f.group.key] : []))}
+          groups={fields.flatMap((f, i) => (f.group && fields.findIndex((o) => o.group?.key === f.group?.key) === i ? [f.group] : []))}
           unit={unit}
           onChange={onChange}
           onDelete={onDelete}
@@ -440,7 +563,7 @@ export function PropertiesPanel({
           <Icon name="cursor" size={18} className="text-zinc-300" />
           <p className="text-xs leading-relaxed text-zinc-400">
             {selectedIds.length > 1
-              ? `${selectedIds.length} fields selected. Drag to move them together, use the align bar above the page, or press Delete to remove them.`
+              ? `${selectedIds.length} fields selected. Drag to move them together, use the align bar above the page, press ⌘G to group them, or press Delete to remove them.`
               : "Select a field to edit its properties."}
           </p>
         </div>

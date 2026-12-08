@@ -5,6 +5,8 @@ import { computeFieldPositions } from "@/lib/print-on-top/pdf-renderer";
 import { Button } from "./ui/Button";
 import { Dialog } from "./ui/Dialog";
 import { Icon } from "./ui/Icon";
+import { Switch } from "./ui/Switch";
+import { TextField } from "./ui/TextField";
 
 interface ExportDialogProps {
   open: boolean;
@@ -16,6 +18,8 @@ function ExportSection({ layout }: { layout: LayoutConfig }) {
   const [positions, setPositions] = useState<FieldPosition[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [includeInstructions, setIncludeInstructions] = useState(true);
+  const [dataName, setDataName] = useState("");
 
   useEffect(() => {
     let cancelled = false;
@@ -31,7 +35,7 @@ function ExportSection({ layout }: { layout: LayoutConfig }) {
     };
   }, [layout]);
 
-  const json = positions ? exportFieldPositionsToJson(positions) : "";
+  const json = positions ? exportFieldPositionsToJson(positions, { includeInstructions, dataName }) : "";
 
   function handleDownload() {
     const blob = new Blob([json], { type: "application/json" });
@@ -57,16 +61,34 @@ function ExportSection({ layout }: { layout: LayoutConfig }) {
     <section>
       <p className="mb-3 text-xs leading-relaxed text-zinc-500">
         Each field&apos;s text with x / y in PDF points (bottom-left origin, baseline) — the values{" "}
-        <code className="font-mono text-[11px] text-zinc-700">page.drawText</code> expects.
-        Date fields also include their <code className="font-mono text-[11px] text-zinc-700">dateFormat</code>, and
-        fields with a template include it as <code className="font-mono text-[11px] text-zinc-700">template</code>:{" "}
-        <code className="font-mono text-[11px] text-zinc-700">text</code> is then the bare value, to be put into the
-        template. Repeating fields carry a{" "}
-        <code className="font-mono text-[11px] text-zinc-700">group</code> (key, row spacing, max rows): position row n
-        at y − n × rowSpacing, and continue on another page after max rows.
+        <code className="font-mono text-[11px] text-zinc-700">page.drawText</code> expects. Formats, templates,
+        repeating rows and line wrapping appear as extra keys on the fields that use them.
       </p>
+      <div className="mb-3 flex flex-col gap-3 rounded-lg border border-zinc-200 p-3">
+        <Switch
+          label="Include instructions"
+          description="Adds an instructions block first, so an AI knows how to read the fields. The JSON becomes { instructions, fields }."
+          checked={includeInstructions}
+          onChange={setIncludeInstructions}
+        />
+        {includeInstructions ? (
+          <TextField
+            label="Data object name (optional)"
+            mono
+            value={dataName}
+            placeholder="data"
+            onChange={setDataName}
+          />
+        ) : null}
+        {includeInstructions ? (
+          <p className="text-[11px] leading-snug text-zinc-400">
+            Used for keys without a dot. Keys with a dot, like order.orderItems or customer.deliveryAddress, carry
+            their own path and are used as written.
+          </p>
+        ) : null}
+      </div>
       <div className="overflow-hidden rounded-lg border border-zinc-200">
-        <pre className="max-h-80 overflow-auto bg-zinc-50 px-3 py-2.5 font-mono text-[11px] leading-relaxed text-zinc-700">
+        <pre className="max-h-96 overflow-auto bg-zinc-50 px-3 py-2.5 font-mono text-[11px] leading-relaxed text-zinc-700">
           {error ? <span className="text-red-600">{error}</span> : positions ? json : "Computing…"}
         </pre>
         <div className="flex items-center justify-between border-t border-zinc-200 bg-white px-2 py-1.5">
@@ -95,7 +117,7 @@ export function ExportDialog({ open, onClose, layout }: ExportDialogProps) {
       title="Export JSON"
       open={open}
       onClose={onClose}
-      widthClassName="max-w-lg"
+      widthClassName="max-w-3xl"
       footer={<Button onClick={onClose}>Done</Button>}
     >
       {open ? <ExportSection layout={layout} /> : null}

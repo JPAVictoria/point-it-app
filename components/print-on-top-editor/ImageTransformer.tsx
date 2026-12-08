@@ -8,6 +8,8 @@ interface ImageTransformerProps {
   scale: number;
   unit: LengthUnit;
   onChange: (frame: ImageFrame) => void;
+  /** Called once per drag, just before its first change, so the editor can record an undo step. */
+  onDragStart?: () => void;
 }
 
 const HANDLES: { id: ResizeHandle; left: string; top: string; cursor: string }[] = [
@@ -26,7 +28,7 @@ const HANDLES: { id: ResizeHandle; left: string; top: string; cursor: string }[]
  * handles scale proportionally (hold Shift to resize freely); edge handles
  * stretch one side. Reports every intermediate frame through `onChange`.
  */
-export function ImageTransformer({ frame, scale, unit, onChange }: ImageTransformerProps) {
+export function ImageTransformer({ frame, scale, unit, onChange, onDragStart }: ImageTransformerProps) {
   function startDrag(
     e: ReactPointerEvent<HTMLElement>,
     compute: (dxPt: number, dyPt: number, shiftKey: boolean) => ImageFrame
@@ -40,6 +42,7 @@ export function ImageTransformer({ frame, scale, unit, onChange }: ImageTransfor
     let moved = false;
 
     function handleMove(ev: PointerEvent) {
+      if (!moved) onDragStart?.();
       moved = true;
       onChange(compute((ev.clientX - originX) / scale, (ev.clientY - originY) / scale, ev.shiftKey));
     }

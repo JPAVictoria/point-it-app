@@ -8,7 +8,9 @@ import {
   PageSize,
   TextField as TextFieldModel,
 } from "@/lib/print-on-top/types";
-import { createFieldGroup, createTextField, duplicateTextField } from "@/lib/print-on-top/factory";
+import { createFieldGroup, createLinkId, createTextField, duplicateTextFields } from "@/lib/print-on-top/factory";
+import { linkedIds } from "@/lib/print-on-top/linking";
+import { emptyFrameHistory, FrameHistory, FrameValue, recordFrame, redoFrame, undoFrame } from "@/lib/print-on-top/frame-history";
 import { clampZoom, computeFitZoom, ZOOM_STEP } from "@/lib/print-on-top/zoom";
 import { findPreset } from "@/lib/print-on-top/paper-sizes";
 import { formatDimensions } from "@/lib/print-on-top/units";
@@ -27,7 +29,7 @@ import { useAutosave } from "./useAutosave";
 import { Button } from "./ui/Button";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { RULER_THICKNESS } from "./Ruler";
-import { ShortcutsDialog } from "./ShortcutsDialog";
+import { HelpDialog } from "./HelpDialog";
 import { isTypingTarget } from "./shortcuts";
 
 const NUDGE_KEYS: Record<string, [number, number]> = {
@@ -83,12 +85,14 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
   const [pageSizeOpen, setPageSizeOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [isPreparingPrint, setIsPreparingPrint] = useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<"remove-image" | "delete-field" | null>(null);
   /** Layout as it was when "Adjust image" started; restored on Cancel. Non-null while adjusting. */
   const [imageEditSnapshot, setImageEditSnapshot] = useState<LayoutConfig | null>(null);
   const isEditingImage = imageEditSnapshot !== null;
+  /** Undo/redo steps for moves and resizes made during this "Adjust image" session. */
+  const [imageSteps, setImageSteps] = useState<FrameHistory>(emptyFrameHistory);
 
   const canvasContainerRef = useRef<HTMLDivElement>(null);
 
@@ -121,6 +125,32 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
     setIsPlacingField(false);
     history.beginGesture();
     setImageEditSnapshot(layout);
+    setImageSteps(emptyFrameHistory);
+  }
+
+  function setImageFrame(frame: FrameValue) {
+    history.setLive((current) =>
+      current.background ? { ...current, background: { ...current.background, frame } } : current
+    );
+  }
+
+  /** Remember the image's position before it changes, so ⌘Z can put it back. */
+  function recordImageStep() {
+    setImageSteps((steps) => recordFrame(steps, layout.background?.frame));
+  }
+
+  function handleImageUndo() {
+    const result = undoFrame(imageSteps, layout.background?.frame);
+    if (!result) return;
+    setImageSteps(result.history);
+    setImageFrame(result.frame);
+  }
+
+  function handleImageRedo() {
+    const result = redoFrame(imageSteps, layout.background?.frame);
+    if (!result) return;
+    setImageSteps(result.history);
+    setImageFrame(result.frame);
   }
 
   function handleToggleImageLock() {
@@ -147,6 +177,7 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
   }
 
   function handleImageFit(mode: BackgroundImage["fitMode"]) {
+    recordImageStep();
     history.setLive((current) =>
       current.background
         ? {
@@ -164,6 +195,7 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
   function handleImageEditDone() {
     history.endGesture();
     setImageEditSnapshot(null);
+    setImageSteps(emptyFrameHistory);
   }
 
   /** Keeps any adjustment made so far (so Cancel in the confirm leaves it intact), then asks to remove the image. */
@@ -176,9 +208,10 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
     if (imageEditSnapshot) history.setLive(() => imageEditSnapshot);
     history.endGesture();
     setImageEditSnapshot(null);
+    setImageSteps(emptyFrameHistory);
   }
 
-  const anyDialogOpen = pageSizeOpen || exportOpen || shortcutsOpen || confirm !== null;
+  const anyDialogOpen = pageSizeOpen || exportOpen || helpOpen || confirm !== null;
 
   /**
    * Canva-style shortcuts. "Mod" accepts both ⌘ (Mac) and Ctrl (Windows).
@@ -192,6 +225,13 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
       const key = e.key.toLowerCase();
 
       if (isEditingImage) {
+        // ⌘Z / ⌘⇧Z step through the moves and resizes made since "Adjust image" started.
+        if (mod && (key === "z" || key === "y")) {
+          e.preventDefault();
+          if (key === "y" || e.shiftKey) handleImageRedo();
+          else handleImageUndo();
+          return;
+        }
         if (e.key === "Escape") {
           e.preventDefault();
           handleImageEditCancel();
@@ -218,6 +258,11 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
         else if (key === "p") handlePrintPreview();
         else if (key === "a") setSelectedFieldIds(layout.fields.filter((f) => f.enabled).map((f) => f.id));
         else if (key === "d") handleDuplicateSelected();
+        else if (key === "g") {
+          if (selectedFields.length < 2) return;
+          if (e.shiftKey) handleUngroupSelected();
+          else handleGroupSelected();
+        }
         else if (key === "c") {
           if (selectedFields.length === 0) return;
           fieldClipboard = { fields: selectedFields, pastes: 0 };
@@ -235,7 +280,7 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
       if (e.altKey) return;
 
       if (e.key === "Escape") setSelectedFieldIds([]);
-      else if (e.key === "?") setShortcutsOpen(true);
+      else if (e.key === "?") setHelpOpen(true);
       else if (key === "t") setIsPlacingField(true);
       else if ((e.key === "Delete" || e.key === "Backspace") && selectedFields.length > 0) setConfirm("delete-field");
       else if (NUDGE_KEYS[e.key] && selectedFields.length > 0) {
@@ -250,7 +295,7 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
   });
 
   function addCopies(sources: TextFieldModel[], offsetPt: number) {
-    const copies = sources.map((f) => duplicateTextField(f, offsetPt));
+    const copies = duplicateTextFields(sources, offsetPt, layout.fields.map((f) => f.name));
     history.commit((current) => ({ ...current, fields: [...current.fields, ...copies] }));
     setSelectedFieldIds(copies.map((c) => c.id));
   }
@@ -332,7 +377,7 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
   }
 
   function handlePlaceField(xPt: number, yPt: number) {
-    const field = createTextField(xPt, yPt);
+    const field = createTextField(xPt, yPt, layout.fields.map((f) => f.name));
     history.commit((current) => ({ ...current, fields: [...current.fields, field] }));
     setSelectedFieldIds([field.id]);
     setIsPlacingField(false);
@@ -356,6 +401,10 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
         if (f.id === selectedField.id) return { ...f, ...patch };
         // Every field in a repeating group carries the same group settings, so a change reaches all of them.
         if (oldGroupKey && patch.group && f.group?.key === oldGroupKey) return { ...f, group: patch.group };
+        // Fields that follow the group keep following it if its key is renamed.
+        if (oldGroupKey && patch.group && patch.group.key !== oldGroupKey && f.follow?.key === oldGroupKey) {
+          return { ...f, follow: { ...f.follow, key: patch.group.key } };
+        }
         return f;
       }),
     }));
@@ -408,7 +457,31 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
   }
 
   function handleSelectFromList(id: string, additive: boolean) {
-    setSelectedFieldIds((ids) => (additive ? (ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id]) : [id]));
+    const members = linkedIds(layout.fields, id);
+    setSelectedFieldIds((ids) =>
+      !additive
+        ? members
+        : ids.includes(id)
+          ? ids.filter((i) => !members.includes(i))
+          : [...ids, ...members.filter((m) => !ids.includes(m))]
+    );
+  }
+
+  /** Groups the selected fields so they select and move together (a new group replaces any they were in). */
+  function handleGroupSelected() {
+    if (selectedFields.length < 2) return;
+    const linkId = createLinkId();
+    history.commit((current) => ({
+      ...current,
+      fields: current.fields.map((f) => (selectedFieldIds.includes(f.id) ? { ...f, linkId } : f)),
+    }));
+  }
+
+  function handleUngroupSelected() {
+    history.commit((current) => ({
+      ...current,
+      fields: current.fields.map((f) => (selectedFieldIds.includes(f.id) ? { ...f, linkId: undefined } : f)),
+    }));
   }
 
   function handleApplyPage(page: PageSize, fitMode: BackgroundImage["fitMode"] | null) {
@@ -467,7 +540,7 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
         onOpenExport={() => setExportOpen(true)}
         isPreparingPrint={isPreparingPrint}
         onPrintPreview={handlePrintPreview}
-        onOpenShortcuts={() => setShortcutsOpen(true)}
+        onOpenHelp={() => setHelpOpen(true)}
       />
 
       {autosave.status === "conflict" ? (
@@ -524,6 +597,11 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
           onImageEditCancel={handleImageEditCancel}
           onImageEditDone={handleImageEditDone}
           onImageLock={handleImageLockFromEdit}
+          onImageDragStart={recordImageStep}
+          canUndoImage={imageSteps.past.length > 0}
+          canRedoImage={imageSteps.future.length > 0}
+          onImageUndo={handleImageUndo}
+          onImageRedo={handleImageRedo}
           onImageDelete={handleDeleteImageFromEdit}
           onFieldDragStart={history.beginGesture}
           onFieldsMove={handleFieldsMove}
@@ -531,6 +609,8 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
           onAlign={handleAlign}
           onRepeatDown={handleRepeatSelected}
           onStopRepeating={handleStopRepeating}
+          onGroup={handleGroupSelected}
+          onUngroup={handleUngroupSelected}
         />
         <PropertiesPanel
           fields={layout.fields}
@@ -553,7 +633,7 @@ export function Editor({ initialLayout, initialImageUrl }: EditorProps) {
 
       <ExportDialog open={exportOpen} onClose={() => setExportOpen(false)} layout={layout} />
 
-      <ShortcutsDialog open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+      <HelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
 
       <ConfirmDialog
         open={confirm === "remove-image"}

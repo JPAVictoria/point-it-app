@@ -8,6 +8,8 @@
  * `coordinates.ts`.
  */
 
+import type { NumberFormat } from "./number-format";
+
 export type LengthUnit = "pt" | "in" | "cm" | "mm";
 
 export type TextAlignment = "left" | "center" | "right";
@@ -52,6 +54,13 @@ export interface FieldGroup {
   previewRows: number;
 }
 
+export interface FieldFollow {
+  /** Key of the repeating group (FieldGroup.key) this field follows. */
+  key: string;
+  /** How many rows the group had when the field was positioned. */
+  baseRows: number;
+}
+
 export interface TextField {
   id: string;
   /** Machine identifier used to bind to real order data later, e.g. "customerName". */
@@ -85,13 +94,32 @@ export interface TextField {
    */
   dateFormat?: string;
   /**
+   * Set on number fields: how the value prints (number, percent, currency, …;
+   * see `number-format.ts`). `sampleValue` then holds a plain number like "1000.12".
+   * A field has a date format or a number format, not both.
+   */
+  numberFormat?: NumberFormat;
+  /**
    * Optional template the value is printed inside, e.g. "OS#: ${orderSlipNumber}".
    * `${key}` is replaced by the field with that data key; a field's own key
    * stands for its own value (`sampleValue`, or the real data at render time).
    */
   template?: string;
+  /**
+   * Fields sharing a `linkId` are grouped in the editor, like Canva: selecting
+   * one selects them all and they move together. Editor-only, never exported.
+   * (Unrelated to `group`, which repeats a field down the page.)
+   */
+  linkId?: string;
   /** Set when the field repeats down the page as part of a group. */
   group?: FieldGroup;
+  /**
+   * Set when the field sits below a repeating group (remarks, totals) and must
+   * move with it. `y` is where the field sits when the group has `baseRows`
+   * rows; each extra row pushes it down by the group's row spacing, and each
+   * missing row pulls it up. It prints once, on the group's last page.
+   */
+  follow?: FieldFollow;
 }
 
 export interface BackgroundImage {
@@ -169,6 +197,14 @@ export interface FieldPosition {
   y: number;
   /** Date fields only: the pattern the text was formatted with. */
   dateFormat?: string;
+  /** Number fields only: the format the text was printed with. `decimals` defaults to 2 (0 for currencyRounded), `symbol` to "$". */
+  numberFormat?: NumberFormat;
+  /**
+   * Fields that follow a repeating group only: `y` is the position with `baseRows`
+   * rows. With R rows on the group's last page the field goes at
+   * `y − (R − baseRows) × rowSpacing` (bottom-left origin), once, on that page.
+   */
+  follow?: { groupKey: string; rowSpacing: number; baseRows: number };
   /** Repeating fields only: the group's key, row spacing and rows per page (no demo settings). */
   group?: { key: string; rowSpacing: number; maxRows?: number };
   /** Only when set on the field: the max characters per line the text wraps at. */

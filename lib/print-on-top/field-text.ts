@@ -1,4 +1,5 @@
 import { formatDate } from "./date-format";
+import { formatNumber } from "./number-format";
 import { LayoutValues, TextField } from "./types";
 
 /** `${dataKey}` placeholders in a field's template, e.g. "OS#: ${orderSlipNumber}". */
@@ -9,9 +10,15 @@ export function fillTemplate(template: string, values: LayoutValues): string {
   return template.replace(PLACEHOLDER, (whole, key: string) => values[key] ?? whole);
 }
 
-/** A date field's value as formatted text; falls back to the raw value if it isn't a valid date. */
+/** A date or number field's value as formatted text; falls back to the raw value if it doesn't parse. */
+export function formatFieldValue(field: TextField, value: string): string {
+  return dateText(field, value);
+}
+
 function dateText(field: TextField, value: string): string {
-  return field.dateFormat ? (formatDate(value, field.dateFormat) ?? value) : value;
+  if (field.dateFormat) return formatDate(value, field.dateFormat) ?? value;
+  if (field.numberFormat) return formatNumber(value, field.numberFormat) ?? value;
+  return value;
 }
 
 /**
@@ -32,12 +39,12 @@ export function sampleValues(fields: TextField[]): LayoutValues {
   return values;
 }
 
-/** `values` with the supplied values of date fields formatted, so templates that use them print the formatted date. */
+/** `values` with the supplied values of date and number fields formatted, so templates that use them print the formatted text. */
 export function withFormattedDates(fields: TextField[], values: LayoutValues): LayoutValues {
   const result = { ...values };
   for (const field of fields) {
     const supplied = values[field.name];
-    if (field.dateFormat && supplied !== undefined) result[field.name] = dateText(field, supplied);
+    if ((field.dateFormat || field.numberFormat) && supplied !== undefined) result[field.name] = dateText(field, supplied);
   }
   return result;
 }
@@ -71,7 +78,18 @@ export function wrapByChars(text: string, maxChars?: number): string[] {
   return lines;
 }
 
-/** What the editor shows for a field: its resolved text, or its label when empty. */
+/**
+ * A field's text in the editor's previews. It always uses the field's own sample,
+ * even when another field shares its data key; the other fields' samples are only
+ * there to fill the placeholders of its template.
+ */
+export function previewText(field: TextField, samples: LayoutValues): string {
+  const others = { ...samples };
+  delete others[field.name];
+  return resolveFieldText(field, others);
+}
+
+/** What the editor shows for a field: its previewed text, or its label when empty. */
 export function displayText(field: TextField, samples: LayoutValues): string {
-  return resolveFieldText(field, samples) || field.label;
+  return previewText(field, samples) || field.label;
 }

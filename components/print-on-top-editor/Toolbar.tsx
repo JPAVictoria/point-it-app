@@ -37,7 +37,7 @@ interface ToolbarProps {
   onOpenExport: () => void;
   isPreparingPrint: boolean;
   onPrintPreview: () => void;
-  onOpenShortcuts: () => void;
+  onOpenHelp: () => void;
 }
 
 function Divider() {
@@ -72,7 +72,7 @@ export function Toolbar({
   onOpenExport,
   isPreparingPrint,
   onPrintPreview,
-  onOpenShortcuts,
+  onOpenHelp,
 }: ToolbarProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isMac = useIsMac();
@@ -204,8 +204,8 @@ export function Toolbar({
         <Icon name="download" size={15} />
         Export
       </Button>
-      <Button variant="ghost" size="icon" tooltip={hint("Keyboard shortcuts", ["?"])} onClick={onOpenShortcuts}>
-        <Icon name="keyboard" size={15} />
+      <Button variant="ghost" size="icon" tooltip={hint("Help and shortcuts", ["?"])} onClick={onOpenHelp}>
+        <Icon name="help" size={15} />
       </Button>
       <Button
         variant="primary"

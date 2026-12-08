@@ -1,6 +1,7 @@
 import { PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from "pdf-lib";
 import { FieldPosition, GroupRows, LayoutConfig, LayoutValues, StandardFontFamily, TextField } from "./types";
-import { resolveFieldText, sampleValues, withFormattedDates, wrapByChars } from "./field-text";
+import { followOffset, groupOf, groupPageCount, rowsOnLastPage } from "./follow";
+import { formatFieldValue, previewText, resolveFieldText, sampleValues, withFormattedDates, wrapByChars } from "./field-text";
 import { fieldToDrawParams } from "./coordinates";
 
 const STANDARD_FONT_MAP: Record<StandardFontFamily, StandardFonts> = {
@@ -48,6 +49,15 @@ function wrapText(
   return lines;
 }
 
+/**
+ * The standard PDF fonts only cover Latin-1 characters; pdf-lib throws on
+ * anything else (₱, emoji, …). Swap those for "?" so a preview never fails.
+ */
+function encodable(font: PDFFont, text: string): string {
+  const supported = new Set(font.getCharacterSet());
+  return [...text].map((ch) => (supported.has(ch.codePointAt(0) ?? -1) ? ch : "?")).join("");
+}
+
 function drawField(
   page: PDFPage,
   font: PDFFont,
@@ -56,6 +66,7 @@ function drawField(
   value: string
 ) {
   if (!field.enabled || value === "") return;
+  value = encodable(font, value);
 
   // Break at the character limit first, then keep each line within the width if one is set.
   const byChars = wrapByChars(value, field.maxChars);
@@ -128,12 +139,17 @@ export function countPages(fields: TextField[], rows: GroupRows): number {
  * (every other field repeats there) and the group carries on from its first row.
  *
  * The background reference image is intentionally never drawn here.
+ *
+ * `preview` is for the editor: each field prints its own sample even when
+ * another field has the same data key.
  */
 export async function renderLayoutToPdf(
   layout: LayoutConfig,
   values: LayoutValues,
-  rows: GroupRows = {}
+  rows: GroupRows = {},
+  preview = false
 ): Promise<Uint8Array> {
+  const textOf = preview ? previewText : resolveFieldText;
   const pdfDoc = await PDFDocument.create();
   const getFont = createFontLoader(pdfDoc);
   const pageCount = countPages(layout.fields, rows);
@@ -146,7 +162,16 @@ export async function renderLayoutToPdf(
       const font = await getFont(field.fontFamily);
       const group = field.group;
       if (!group) {
-        drawField(page, font, layout.page.heightPt, field, resolveFieldText(field, baseValues));
+        const followed = field.follow ? groupOf(layout.fields, field.follow.key) : undefined;
+        if (!field.follow || !followed) {
+          drawField(page, font, layout.page.heightPt, field, textOf(field, baseValues));
+          continue;
+        }
+        // Remarks and totals under a repeating group: printed once, on the group's last page, below its last row.
+        const total = rows[field.follow.key]?.length ?? 0;
+        if (pageIndex !== groupPageCount(total, followed.maxRows) - 1) continue;
+        const offset = followOffset(field, followed, rowsOnLastPage(total, followed.maxRows));
+        drawField(page, font, layout.page.heightPt, { ...field, y: field.y + offset }, textOf(field, baseValues));
         continue;
       }
 
@@ -155,7 +180,7 @@ export async function renderLayoutToPdf(
       const first = pageIndex * rowsPerPage;
       for (let row = first; row < Math.min(groupRows.length, first + rowsPerPage); row += 1) {
         const rowField = { ...field, y: field.y + (row - first) * group.rowSpacing };
-        drawField(page, font, layout.page.heightPt, rowField, resolveFieldText(field, { ...baseValues, ...withFormattedDates(layout.fields, groupRows[row]) }));
+        drawField(page, font, layout.page.heightPt, rowField, textOf(field, { ...baseValues, ...withFormattedDates(layout.fields, groupRows[row]) }));
       }
     }
   }
@@ -179,7 +204,7 @@ export function previewRows(fields: TextField[]): GroupRows {
 
 /** Convenience helper for the editor's "Preview" action: renders with each field's own sample value. */
 export function renderLayoutPreview(layout: LayoutConfig): Promise<Uint8Array> {
-  return renderLayoutToPdf(layout, sampleValues(layout.fields), previewRows(layout.fields));
+  return renderLayoutToPdf(layout, sampleValues(layout.fields), previewRows(layout.fields), true);
 }
 
 function roundTo2(value: number): number {
@@ -200,12 +225,12 @@ export async function computeFieldPositions(layout: LayoutConfig): Promise<Field
 
   for (const field of layout.fields) {
     if (!field.enabled) continue;
-    const printed = resolveFieldText(field, samples) || field.label;
-    // With a template, `text` stays the bare value so the template is clearly separate in the export.
-    const text = field.template ? (samples[field.name] ?? "") : printed;
     const font = await getFont(field.fontFamily);
+    const printed = previewText(field, samples) || field.label;
+    // With a template, `text` stays the bare value so the template is clearly separate in the export.
+    const text = field.template ? formatFieldValue(field, field.sampleValue) : printed;
     const { x, y } = fieldToDrawParams(
-      wrapByChars(printed, field.maxChars)[0],
+      encodable(font, wrapByChars(printed, field.maxChars)[0]),
       field.x,
       field.y,
       field.fontSize,
@@ -219,9 +244,14 @@ export async function computeFieldPositions(layout: LayoutConfig): Promise<Field
       const { key, rowSpacing, maxRows } = field.group;
       position.group = maxRows ? { key, rowSpacing, maxRows } : { key, rowSpacing };
     }
+    const followed = field.follow ? groupOf(layout.fields, field.follow.key) : undefined;
+    if (field.follow && followed) {
+      position.follow = { groupKey: field.follow.key, rowSpacing: followed.rowSpacing, baseRows: field.follow.baseRows };
+    }
     if (field.maxChars) position.maxChars = field.maxChars;
     if (field.lineSpacing) position.lineSpacing = field.lineSpacing;
     if (field.dateFormat) position.dateFormat = field.dateFormat;
+    else if (field.numberFormat) position.numberFormat = field.numberFormat;
     if (field.template) position.template = field.template;
     positions.push(position);
   }

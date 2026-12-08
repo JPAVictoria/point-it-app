@@ -249,3 +249,120 @@ describe("delivery address example: template + max characters + line spacing", (
     });
   });
 });
+
+describe("fields that follow a repeating group", () => {
+  function layoutWithRemark(maxRows?: number) {
+    const layout = createEmptyLayout("Test");
+    layout.page = { widthPt: 612, heightPt: 792, displayUnit: "in", orientation: "portrait" };
+    const item = createTextField(50, 100);
+    item.name = "item";
+    item.sampleValue = "Widget";
+    item.group = { key: "orderItems", rowSpacing: 20, maxRows, previewRows: 3 };
+    const remark = createTextField(50, 200); // designed with 3 rows showing
+    remark.name = "remark";
+    remark.sampleValue = "Remarks";
+    remark.follow = { key: "orderItems", baseRows: 3 };
+    layout.fields = [item, remark];
+    return layout;
+  }
+  const rows = (n: number) => ({ orderItems: Array.from({ length: n }, (_, i) => ({ item: `Item ${i}` })) });
+
+  /** Baseline y of every drawn line on page `pageIndex`, with the text of each line's string. */
+  async function pageLines(bytes: Uint8Array, pageIndex: number): Promise<{ y: number; text: string }[]> {
+    const doc = await PDFDocument.load(bytes);
+    const contents = doc.getPage(pageIndex).node.normalizedEntries().Contents;
+    let text = "";
+    for (let i = 0; i < (contents?.size() ?? 0); i += 1) {
+      const stream = contents?.lookup(i);
+      const data = stream instanceof PDFRawStream ? decodePDFRawStream(stream).decode() : (stream as PDFContentStream).getUnencodedContents();
+      text += Buffer.from(data).toString("latin1");
+    }
+    return [...text.matchAll(/1 0 0 1 [\d.]+ ([\d.]+) Tm\s*\n?\s*\[?<([0-9A-Fa-f]*)>|1 0 0 1 [\d.]+ ([\d.]+) Tm/g)].map((m) => ({
+      y: Number(m[1] ?? m[3]),
+      text: m[2] ?? "",
+    }));
+  }
+
+  it("stays put at the designed row count, and moves down one row spacing per extra row", async () => {
+    const atDesign = await pageLines(await renderLayoutToPdf(layoutWithRemark(), {}, rows(3)), 0);
+    const withFive = await pageLines(await renderLayoutToPdf(layoutWithRemark(), {}, rows(5)), 0);
+    // The remark is the lowest drawn line (smallest baseline y in bottom-left coordinates).
+    const remarkAtDesign = Math.min(...atDesign.map((l) => l.y));
+    const remarkWithFive = Math.min(...withFive.map((l) => l.y));
+    expect(remarkAtDesign - remarkWithFive).toBeCloseTo(40, 5); // 2 extra rows × 20 pt
+  });
+
+  it("prints once, on the last page only", async () => {
+    const bytes = await renderLayoutToPdf(layoutWithRemark(10), {}, rows(15));
+    const doc = await PDFDocument.load(bytes);
+    expect(doc.getPageCount()).toBe(2);
+    const first = await pageLines(bytes, 0);
+    const second = await pageLines(bytes, 1);
+    expect(first).toHaveLength(10); // ten item rows, no remark
+    expect(second).toHaveLength(6); // five item rows plus the remark
+  });
+
+  it("exports the follow settings from the group, and nothing when the group is gone", async () => {
+    const [, remark] = await computeFieldPositions(layoutWithRemark(10));
+    expect(remark.follow).toEqual({ groupKey: "orderItems", rowSpacing: 20, baseRows: 3 });
+    const orphan = layoutWithRemark();
+    orphan.fields = [orphan.fields[1]];
+    const [only] = await computeFieldPositions(orphan);
+    expect(only).not.toHaveProperty("follow");
+  });
+});
+
+describe("number format in the export", () => {
+  it("exports the formatted text and the format, only on number fields", async () => {
+    const layout = createEmptyLayout("Test");
+    const total = createTextField(10, 10);
+    total.name = "total";
+    total.sampleValue = "1000.12";
+    total.numberFormat = { kind: "accounting", decimals: 2, symbol: "₱" };
+    const plain = createTextField(10, 40);
+    plain.name = "customer";
+    plain.sampleValue = "Jane";
+    layout.fields = [total, plain];
+    const [a, b] = await computeFieldPositions(layout);
+    expect(a).toMatchObject({ dataKey: "total", text: "₱ 1,000.12", numberFormat: { kind: "accounting", decimals: 2, symbol: "₱" } });
+    expect(b).not.toHaveProperty("numberFormat");
+  });
+});
+
+describe("characters the PDF fonts can't draw", () => {
+  it("renders and exports without throwing, printing ? for them", async () => {
+    const layout = createEmptyLayout("Test");
+    const f = createTextField(10, 10);
+    f.name = "price";
+    f.sampleValue = "5";
+    f.numberFormat = { kind: "currency", symbol: "₱" }; // ₱ has no glyph in the standard fonts
+    layout.fields = [f];
+    await expect(renderLayoutToPdf(layout, {})).resolves.toBeInstanceOf(Uint8Array);
+    const [p] = await computeFieldPositions(layout);
+    expect(p.text).toBe("₱5.00"); // the export keeps the real text; only the drawing is made safe
+    expect(Number.isFinite(p.x)).toBe(true);
+  });
+});
+
+describe("fields that share a data key", () => {
+  it("export and preview use each field's own sample and format", async () => {
+    const layout = createEmptyLayout("Test");
+    const a = createTextField(10, 10);
+    a.name = "field1";
+    a.sampleValue = "600";
+    a.numberFormat = { kind: "number" };
+    const b = createTextField(10, 40);
+    b.name = "field1";
+    b.sampleValue = "Hello";
+    layout.fields = [a, b];
+
+    const [pa, pb] = await computeFieldPositions(layout);
+    expect(pa.text).toBe("600.00");
+    expect(pb.text).toBe("Hello");
+
+    const withFormat = await renderLayoutPreview(layout);
+    a.numberFormat = undefined;
+    const without = await renderLayoutPreview(layout);
+    expect(Buffer.from(withFormat).equals(Buffer.from(without))).toBe(false); // the format change shows up
+  });
+});

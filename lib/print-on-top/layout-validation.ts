@@ -1,5 +1,6 @@
 import {
   BackgroundImage,
+  FieldFollow,
   FieldGroup,
   ImageFrame,
   LayoutContent,
@@ -15,6 +16,8 @@ import {
  * are reachable by direct POST, so nothing from the client is trusted: every
  * value is checked for type and range, and unknown keys are dropped.
  */
+
+import { MAX_DECIMALS, NUMBER_FORMAT_KINDS, NumberFormat } from "./number-format";
 
 export class LayoutValidationError extends Error {
   constructor(message: string) {
@@ -139,6 +142,26 @@ function parseGroup(value: unknown, path: string): FieldGroup | undefined {
   };
 }
 
+function parseNumberFormat(value: unknown, path: string): NumberFormat | undefined {
+  if (value === undefined || value === null) return undefined;
+  const v = record(value, path);
+  return {
+    kind: oneOf(v.kind, `${path}.kind`, NUMBER_FORMAT_KINDS),
+    decimals: optionalInt(v.decimals, `${path}.decimals`, 0, MAX_DECIMALS),
+    symbol: optionalStr(v.symbol, `${path}.symbol`, 5),
+  };
+}
+
+function parseFollow(value: unknown, path: string): FieldFollow | undefined {
+  if (value === undefined || value === null) return undefined;
+  const v = record(value, path);
+  const key = str(v.key, `${path}.key`, 100).trim();
+  if (!key) fail(`${path}.key`, "can't be empty");
+  const baseRows = optionalInt(v.baseRows, `${path}.baseRows`, 1, 1000);
+  if (baseRows === undefined) fail(`${path}.baseRows`, "must be a number");
+  return { key, baseRows };
+}
+
 function parseField(value: unknown, index: number): TextField {
   const path = `fields[${index}]`;
   const v = record(value, path);
@@ -159,8 +182,11 @@ function parseField(value: unknown, index: number): TextField {
     maxChars: optionalInt(v.maxChars, `${path}.maxChars`, 1, 1000),
     enabled: v.enabled,
     dateFormat: optionalStr(v.dateFormat, `${path}.dateFormat`, MAX_DATE_FORMAT_LENGTH),
+    linkId: optionalStr(v.linkId, `${path}.linkId`, 100),
     template: optionalStr(v.template, `${path}.template`, MAX_TEXT_LENGTH),
+    numberFormat: parseNumberFormat(v.numberFormat, `${path}.numberFormat`),
     group: parseGroup(v.group, `${path}.group`),
+    follow: parseFollow(v.follow, `${path}.follow`),
   };
 }
 

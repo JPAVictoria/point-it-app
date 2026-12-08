@@ -152,6 +152,15 @@ const PATHS = {
       <rect x="14" y="9" width="4" height="8" rx="1" />
     </>
   ),
+  group: (
+    <>
+      <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+      <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+      <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+      <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+      <rect x="7" y="7" width="10" height="5" rx="1" />
+    </>
+  ),
   repeatDown: (
     <>
       <rect x="4" y="3" width="16" height="5" rx="1" />
@@ -173,6 +182,13 @@ const PATHS = {
   ),
   pencil: (
     <path d="M21.17 6.81a1 1 0 0 0-3.99-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.35a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z" />
+  ),
+  help: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+      <path d="M12 17h.01" />
+    </>
   ),
   keyboard: (
     <>

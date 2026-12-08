@@ -159,3 +159,37 @@ describe("line spacing", () => {
     expect(() => parseLayoutContent(content, LAYOUT_ID)).toThrow(LayoutValidationError);
   });
 });
+
+describe("link id", () => {
+  it("keeps a field's link id and treats a blank one as none", () => {
+    const content = validContent();
+    content.fields[0] = { ...content.fields[0], linkId: "g1" } as never;
+    expect(parseLayoutContent(content, LAYOUT_ID).fields[0].linkId).toBe("g1");
+    content.fields[0] = { ...content.fields[0], linkId: "" } as never;
+    expect(parseLayoutContent(content, LAYOUT_ID).fields[0].linkId).toBeUndefined();
+  });
+});
+
+describe("follow", () => {
+  it("keeps a valid follow and rejects a blank key or a missing row count", () => {
+    const content = validContent();
+    content.fields[0] = { ...content.fields[0], follow: { key: "orderItems", baseRows: 5 } } as never;
+    expect(parseLayoutContent(content, LAYOUT_ID).fields[0].follow).toEqual({ key: "orderItems", baseRows: 5 });
+    for (const follow of [{ key: " ", baseRows: 5 }, { key: "a" }, { key: "a", baseRows: 0 }]) {
+      content.fields[0] = { ...content.fields[0], follow } as never;
+      expect(() => parseLayoutContent(content, LAYOUT_ID)).toThrow(LayoutValidationError);
+    }
+  });
+});
+
+describe("number format", () => {
+  it("keeps a valid format and rejects an unknown kind or too many decimals", () => {
+    const content = validContent();
+    content.fields[0] = { ...content.fields[0], numberFormat: { kind: "php", decimals: 2 } } as never;
+    expect(parseLayoutContent(content, LAYOUT_ID).fields[0].numberFormat).toEqual({ kind: "php", decimals: 2, symbol: undefined });
+    for (const numberFormat of [{ kind: "bitcoin" }, { kind: "number", decimals: 11 }, { kind: "number", decimals: 1.5 }]) {
+      content.fields[0] = { ...content.fields[0], numberFormat } as never;
+      expect(() => parseLayoutContent(content, LAYOUT_ID)).toThrow(LayoutValidationError);
+    }
+  });
+});
