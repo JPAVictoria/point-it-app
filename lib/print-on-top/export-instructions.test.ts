@@ -137,6 +137,28 @@ describe("exportFieldPositionsToJson", () => {
     expect(JSON.parse(exportFieldPositionsToJson([plain]))).toEqual([plain]);
   });
 
+  it("uses hand-typed instructions, one entry per non-empty line", () => {
+    const json = exportFieldPositionsToJson([plain], {
+      includeInstructions: true,
+      manualInstructions: "Use our printRow helper.\n\n  Draw at x, y as given.  \r\nDone.",
+    });
+    const parsed = JSON.parse(json);
+    expect(parsed.instructions).toEqual(["Use our printRow helper.", "Draw at x, y as given.", "Done."]);
+    expect(parsed.fields).toEqual([plain]);
+  });
+
+  it("ignores the generated text when manual instructions are given", () => {
+    const parsed = JSON.parse(
+      exportFieldPositionsToJson([item], { includeInstructions: true, manualInstructions: "mine", dataName: "order" })
+    );
+    expect(parsed.instructions).toEqual(["mine"]);
+  });
+
+  it("exports just the fields when the manual text is blank or instructions are off", () => {
+    expect(JSON.parse(exportFieldPositionsToJson([plain], { includeInstructions: true, manualInstructions: "  \n " }))).toEqual([plain]);
+    expect(JSON.parse(exportFieldPositionsToJson([plain], { includeInstructions: false, manualInstructions: "x" }))).toEqual([plain]);
+  });
+
   it("wraps the fields after the instructions when asked", () => {
     const json = exportFieldPositionsToJson([plain], { includeInstructions: true, dataName: "order" });
     const parsed = JSON.parse(json);
