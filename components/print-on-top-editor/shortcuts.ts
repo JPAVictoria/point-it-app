@@ -11,7 +11,7 @@ export const SHORTCUTS: { group: string; items: { label: string; keys: ShortcutK
       { label: "Redo", keys: [["mod", "shift", "Z"], ["mod", "Y"]] },
       { label: "Save now (autosaves anyway)", keys: [["mod", "S"]] },
       { label: "Preview PDF (print dialog)", keys: [["mod", "P"]] },
-      { label: "Show shortcuts", keys: [["?"]] },
+      { label: "Show help and shortcuts", keys: [["?"]] },
     ],
   },
   {
